@@ -6,12 +6,15 @@ import {
   Trash2,
   Upload,
   CheckCircle2,
+  AlertCircle,
   QrCode,
   MessageCircle,
   Clock,
   IndianRupee,
+  Mail,
 } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext.tsx';
+import { deleteStorageFileByPath, uploadStudioQrFile } from '../../lib/firebase.ts';
 import { STUDIO_APPS } from '../../data/studioApps.ts';
 import type { StudioServiceRate } from '../../types/index.ts';
 import { compressImageFile } from '../../utils/media.ts';
@@ -24,11 +27,12 @@ const CONFIGURABLE_SERVICES: { id: string; title: string }[] = [
 ];
 
 export const AdminStudioConfig: React.FC = () => {
-  const { studioConfig, saveStudioConfig } = useStudio();
+  const { studioConfig, privateConfig, saveStudioConfig, savePrivateConfig } = useStudio();
 
   const [whatsappNumber, setWhatsappNumber] = useState(studioConfig.whatsappNumber);
   const [upiId, setUpiId] = useState(studioConfig.upiId);
   const [paymentQrDataUrl, setPaymentQrDataUrl] = useState(studioConfig.paymentQrDataUrl);
+  const [paymentQrStoragePath, setPaymentQrStoragePath] = useState(studioConfig.paymentQrStoragePath || '');
   const [paymentInstructions, setPaymentInstructions] = useState(studioConfig.paymentInstructions);
   const [availableSlots, setAvailableSlots] = useState<string[]>(studioConfig.availableSlots);
   const [newSlot, setNewSlot] = useState('');
@@ -43,14 +47,21 @@ export const AdminStudioConfig: React.FC = () => {
     return map;
   });
 
+  const [contactEmail, setContactEmail] = useState(privateConfig.contactEmail);
+  const [instagramHandle, setInstagramHandle] = useState(privateConfig.instagramHandle);
+  const [autoReplyTemplate, setAutoReplyTemplate] = useState(privateConfig.autoReplyTemplate);
+
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [qrProgress, setQrProgress] = useState<number | null>(null);
 
   useEffect(() => {
     setWhatsappNumber(studioConfig.whatsappNumber);
     setUpiId(studioConfig.upiId);
     setPaymentQrDataUrl(studioConfig.paymentQrDataUrl);
+    setPaymentQrStoragePath(studioConfig.paymentQrStoragePath || '');
     setPaymentInstructions(studioConfig.paymentInstructions);
     setAvailableSlots(studioConfig.availableSlots);
     const map: Record<string, { price: string; turnaround: string }> = {};
@@ -63,19 +74,55 @@ export const AdminStudioConfig: React.FC = () => {
     setRates(map);
   }, [studioConfig]);
 
+  useEffect(() => {
+    setContactEmail(privateConfig.contactEmail);
+    setInstagramHandle(privateConfig.instagramHandle);
+    setAutoReplyTemplate(privateConfig.autoReplyTemplate);
+  }, [privateConfig]);
+
   const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     setQrError(null);
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setQrError('Please select a PNG or JPG image for the payment QR code.');
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
+      setQrError('Please select a PNG, JPEG, or WebP image for the payment QR code.');
       return;
     }
+
+    const oldPath = paymentQrStoragePath;
+    setQrProgress(10);
     try {
-      const compressed = await compressImageFile(file, 640);
-      setPaymentQrDataUrl(compressed);
-    } catch (err) {
-      setQrError(err instanceof Error ? err.message : 'Failed to process QR image.');
+      const asset = await uploadStudioQrFile(file, (pct) => setQrProgress(Math.max(10, pct)));
+      setPaymentQrDataUrl(asset.downloadUrl);
+      setPaymentQrStoragePath(asset.storagePath);
+      setQrProgress(null);
+      if (oldPath && oldPath !== asset.storagePath) {
+        await deleteStorageFileByPath(oldPath);
+      }
+    } catch {
+      // If Storage bucket rules aren't configured yet, fall back to compressed inline QR (<240KB)
+      try {
+        const compressed = await compressImageFile(file, 640);
+        if (compressed.length > 240000) {
+          setQrError('QR image is too large. Please upload a smaller PNG/JPG QR image.');
+        } else {
+          setPaymentQrDataUrl(compressed);
+          setPaymentQrStoragePath('');
+        }
+      } catch (err) {
+        setQrError(err instanceof Error ? err.message : 'Failed to process QR image.');
+      } finally {
+        setQrProgress(null);
+      }
+    }
+  };
+
+  const handleRemoveQr = async () => {
+    const prevPath = paymentQrStoragePath;
+    setPaymentQrDataUrl('');
+    setPaymentQrStoragePath('');
+    if (prevPath) {
+      await deleteStorageFileByPath(prevPath);
     }
   };
 
@@ -90,6 +137,7 @@ export const AdminStudioConfig: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     setSavedBanner(false);
+    setSaveError(null);
     try {
       const serviceRates: StudioServiceRate[] = [];
       for (const svc of CONFIGURABLE_SERVICES) {
@@ -112,12 +160,22 @@ export const AdminStudioConfig: React.FC = () => {
         whatsappNumber: whatsappNumber.trim(),
         upiId: upiId.trim(),
         paymentQrDataUrl,
+        paymentQrStoragePath,
         paymentInstructions: paymentInstructions.trim(),
         availableSlots,
         serviceRates,
       });
+
+      await savePrivateConfig({
+        contactEmail: contactEmail.trim(),
+        instagramHandle: instagramHandle.trim().replace(/^@/, ''),
+        autoReplyTemplate: autoReplyTemplate.trim(),
+      });
+
       setSavedBanner(true);
       setTimeout(() => setSavedBanner(false), 3500);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save studio configuration.');
     } finally {
       setSaving(false);
     }
@@ -152,7 +210,14 @@ export const AdminStudioConfig: React.FC = () => {
       {savedBanner && (
         <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4" />
-          <span>Studio configuration saved and synced to the public booking page.</span>
+          <span>Studio configuration saved and synced across public and owner views.</span>
+        </div>
+      )}
+
+      {saveError && (
+        <div className="p-3.5 rounded-xl border border-red-500/30 bg-red-500/10 text-xs text-red-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4" />
+          <span>{saveError}</span>
         </div>
       )}
 
@@ -180,7 +245,7 @@ export const AdminStudioConfig: React.FC = () => {
               <p className="mt-1 text-[11px] text-[#9AA0B8]">
                 {normalizedWa
                   ? `Active wa.me/${normalizedWa} share link enabled after booking.`
-                  : 'Enter 10–15 digits including country code (e.g. 91...).'}
+                  : 'Enter 10-15 digits including country code (e.g. 91...).'}
               </p>
             )}
           </div>
@@ -236,13 +301,13 @@ export const AdminStudioConfig: React.FC = () => {
               <div className="space-y-2">
                 <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-white/15 bg-[#07070D] hover:border-[#D6B27C]/50 text-xs text-white cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-[#D6B27C]" />
-                  <span>Upload QR Image</span>
-                  <input type="file" accept="image/*" onChange={handleQrUpload} className="hidden" />
+                  <span>{qrProgress !== null ? `Uploading ${qrProgress}%` : 'Upload QR Image'}</span>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleQrUpload} className="hidden" />
                 </label>
                 {paymentQrDataUrl && (
                   <button
                     type="button"
-                    onClick={() => setPaymentQrDataUrl('')}
+                    onClick={handleRemoveQr}
                     className="block text-[11px] text-red-400 hover:underline"
                   >
                     Remove QR Code
@@ -270,7 +335,7 @@ export const AdminStudioConfig: React.FC = () => {
                     handleAddSlot();
                   }
                 }}
-                placeholder="e.g. 11:00 AM – 1:00 PM IST"
+                placeholder="e.g. 11:00 AM - 1:00 PM IST"
                 className="flex-1 rounded-xl border border-white/12 bg-[#07070D] px-3.5 py-2 text-xs text-white focus:border-[#D6B27C] focus:outline-none"
               />
               <button
@@ -285,7 +350,7 @@ export const AdminStudioConfig: React.FC = () => {
 
             {availableSlots.length === 0 ? (
               <p className="text-[11px] text-[#9AA0B8]">
-                No fixed slots configured. Visitors will enter a preferred time window request instead of seeing fake slots.
+                No fixed slots configured. Visitors will select a preferred window request instead of seeing fake slots.
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -308,6 +373,52 @@ export const AdminStudioConfig: React.FC = () => {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Private Studio Contact & Auto-Reply Config (/studio_config/private) */}
+      <div className="rounded-2xl border border-white/10 bg-[#0F0F1A] p-6 space-y-4">
+        <h3 className="text-sm font-display font-bold text-white flex items-center gap-2">
+          <Mail className="w-4 h-4 text-[#D6B27C]" />
+          <span>Studio Contact & Auto-Reply Config (Owner Private)</span>
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="cfg-email" className="block text-xs font-medium text-[#C9CDD6] mb-1.5">
+              Studio Contact Email
+            </label>
+            <input
+              id="cfg-email"
+              type="email"
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+              className="w-full rounded-xl border border-white/12 bg-[#07070D] px-4 py-2.5 text-xs text-white focus:border-[#D6B27C] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="cfg-ig" className="block text-xs font-medium text-[#C9CDD6] mb-1.5">
+              Instagram Handle (without @)
+            </label>
+            <input
+              id="cfg-ig"
+              type="text"
+              value={instagramHandle}
+              onChange={(e) => setInstagramHandle(e.target.value)}
+              className="w-full rounded-xl border border-white/12 bg-[#07070D] px-4 py-2.5 text-xs text-white focus:border-[#D6B27C] focus:outline-none"
+            />
+          </div>
+        </div>
+        <div>
+          <label htmlFor="cfg-reply" className="block text-xs font-medium text-[#C9CDD6] mb-1.5">
+            Default Client Auto-Reply Message Template
+          </label>
+          <textarea
+            id="cfg-reply"
+            rows={3}
+            value={autoReplyTemplate}
+            onChange={(e) => setAutoReplyTemplate(e.target.value)}
+            className="w-full rounded-xl border border-white/12 bg-[#07070D] px-4 py-2.5 text-xs text-white focus:border-[#D6B27C] focus:outline-none resize-none"
+          />
         </div>
       </div>
 
@@ -343,7 +454,7 @@ export const AdminStudioConfig: React.FC = () => {
                         [svc.id]: { ...val, price: e.target.value },
                       }))
                     }
-                    placeholder="Price ₹"
+                    placeholder="Price INR"
                     className="w-24 rounded-lg border border-white/12 bg-[#0F0F1A] px-2.5 py-1.5 text-xs text-white focus:border-[#D6B27C] focus:outline-none"
                   />
                   <input

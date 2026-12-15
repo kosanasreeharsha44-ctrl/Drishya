@@ -19,7 +19,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useStudio } from '../../context/StudioContext.tsx';
-import { uploadPortfolioFile } from '../../lib/firebase.ts';
+import { uploadPortfolioAsset, uploadPortfolioFile, type UploadedStorageAsset } from '../../lib/firebase.ts';
 import type {
   PortfolioAspectRatio,
   PortfolioCategory,
@@ -80,6 +80,7 @@ export const AdminPortfolio: React.FC = () => {
   const [form, setForm] = useState<PortfolioFormState>(EMPTY_FORM);
   const [sourceMode, setSourceMode] = useState<'link' | 'upload'>('link');
   const [videoUploadProgress, setVideoUploadProgress] = useState<number | null>(null);
+  const [uploadedAsset, setUploadedAsset] = useState<UploadedStorageAsset | null>(null);
   const [isProcessingThumb, setIsProcessingThumb] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -93,6 +94,7 @@ export const AdminPortfolio: React.FC = () => {
     setForm(EMPTY_FORM);
     setSourceMode('link');
     setVideoUploadProgress(null);
+    setUploadedAsset(null);
     setFormError(null);
     setIsFormOpen(true);
   };
@@ -145,13 +147,14 @@ export const AdminPortfolio: React.FC = () => {
       }
 
       // 2. Upload MP4 to Firebase Storage
-      const downloadUrl = await uploadPortfolioFile(file, 'videos', (pct) => {
+      const asset = await uploadPortfolioAsset(file, 'videos', (pct) => {
         setVideoUploadProgress(Math.max(5, pct));
       });
 
+      setUploadedAsset(asset);
       setForm((prev) => ({
         ...prev,
-        mediaUrl: downloadUrl,
+        mediaUrl: asset.downloadUrl,
         mediaSourceType: 'upload',
       }));
       setVideoUploadProgress(100);
@@ -257,24 +260,36 @@ export const AdminPortfolio: React.FC = () => {
           isVisible: form.isVisible,
         });
       } else {
-        await addPortfolioItem({
-          title: cleanTitle,
-          tagline: form.tagline.trim(),
-          type: form.type,
-          category: form.category,
-          mediaUrl: cleanMedia,
-          thumbnailUrl: cleanThumb,
-          instagramUrl: normalizedIg,
-          mediaSourceType: inferredSource,
-          aspectRatio: form.aspectRatio,
-          duration: form.duration.trim(),
-          order: sortedItems.length,
-          isVisible: form.isVisible,
-        });
+        await addPortfolioItem(
+          {
+            title: cleanTitle,
+            tagline: form.tagline.trim(),
+            type: form.type,
+            category: form.category,
+            mediaUrl: cleanMedia,
+            thumbnailUrl: cleanThumb,
+            instagramUrl: normalizedIg,
+            mediaSourceType: inferredSource,
+            aspectRatio: form.aspectRatio,
+            duration: form.duration.trim(),
+            order: sortedItems.length,
+            isVisible: form.isVisible,
+          },
+          uploadedAsset
+            ? {
+                kind: 'video',
+                storagePath: uploadedAsset.storagePath,
+                downloadUrl: uploadedAsset.downloadUrl,
+                mimeType: uploadedAsset.mimeType,
+                sizeBytes: uploadedAsset.sizeBytes,
+              }
+            : undefined
+        );
       }
 
       setIsFormOpen(false);
       setEditingId(null);
+      setUploadedAsset(null);
       setForm(EMPTY_FORM);
     } catch (err) {
       console.error('Save portfolio item error:', err);

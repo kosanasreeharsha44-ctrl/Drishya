@@ -226,6 +226,9 @@ export type BookingPaymentStatus =
 export interface Booking {
   id: string;
   bookingRef: string;
+  customerId?: string;
+  slotReservationId?: string;
+  paymentRecordId?: string;
   serviceId: string;
   serviceTitle: string;
   appName?: string;
@@ -243,6 +246,10 @@ export interface Booking {
   paymentStatus: BookingPaymentStatus;
   paymentReference?: string;
   bookingStatus: BookingStatus;
+  canonicalStatus?: ApiCanonicalStatus;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  adminNotes?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -258,11 +265,136 @@ export interface StudioPublicConfig {
   id: 'public';
   whatsappNumber: string; // Digits with country code; empty if not configured yet
   upiId: string; // Empty if not configured yet
-  paymentQrDataUrl: string; // Empty if not uploaded yet
+  paymentQrDataUrl: string; // Storage HTTPS URL or safe compressed image URL; empty if not uploaded yet
+  paymentQrStoragePath?: string; // Firebase Storage path for cleanup/replacement
   paymentInstructions: string;
   availableSlots: string[]; // Owner-configured real slots; empty if none configured yet
   serviceRates: StudioServiceRate[];
   updatedAt: string;
+}
+
+export interface StudioPrivateConfig {
+  id: 'private';
+  contactEmail: string;
+  instagramHandle: string;
+  autoReplyTemplate: string;
+  updatedAt: string;
+}
+
+export interface AdminUserRecord {
+  id: string; // Firebase Auth UID
+  email: string;
+  displayName: string;
+  role: 'owner' | 'admin';
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerProfile {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  instagramHandle?: string;
+  lastBookingId?: string;
+  lastBookingRef?: string;
+  totalBookings: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioServiceRecord {
+  id: string;
+  title: string;
+  category: StudioAppCategory | 'general';
+  appName?: string;
+  description?: string;
+  priceInr: number | null;
+  advancePercent: number;
+  turnaround?: string;
+  isActive: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AvailableSlotRecord {
+  id: string;
+  label: string;
+  dayWindow?: string;
+  isActive: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SlotReservationRecord {
+  id: string; // Deterministic `${preferredDate}__${slotKey}` for exclusive slots
+  preferredDate: string;
+  slotKey: string;
+  preferredSlot: string;
+  status: 'RESERVED' | 'CONFIRMED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  bookingId: string;
+  bookingRef: string;
+  totalAmountInr: number | null;
+  advanceAmountInr: number | null;
+  remainingAmountInr: number | null;
+  paidAmountInr: number;
+  paymentStatus: BookingPaymentStatus;
+  paymentMethod: 'UPI' | 'QR' | 'Bank Transfer' | 'Pending';
+  paymentReference?: string;
+  submittedAt?: string;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentVerificationRecord {
+  id: string;
+  bookingId: string;
+  bookingRef: string;
+  paymentRecordId?: string;
+  submittedUtr: string;
+  verificationStatus: 'Pending' | 'Verified' | 'Rejected';
+  verifiedBy: string;
+  notes?: string;
+  submittedAt: string;
+  verifiedAt: string;
+  createdAt: string;
+}
+
+export interface PortfolioMediaRecord {
+  id: string;
+  portfolioId?: string;
+  kind: 'video' | 'thumbnail' | 'poster' | 'studio_qr';
+  storagePath: string;
+  downloadUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+  isPublic: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StatusHistoryRecord {
+  id: string;
+  entityType: 'booking' | 'payment' | 'project' | 'inquiry' | 'concept';
+  entityId: string;
+  entityRef?: string;
+  previousStatus: string;
+  newStatus: string;
+  changedBy: string;
+  note?: string;
+  createdAt: string;
 }
 
 // Scalable Future Mobile-App API Contracts (REST/Firestore Adapter Layer)
@@ -325,4 +457,3 @@ export interface ApiBookingDTO {
   createdAt: string;
   updatedAt: string;
 }
-

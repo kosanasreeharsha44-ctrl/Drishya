@@ -8,10 +8,14 @@ import {
   Loader2,
   CalendarCheck2,
   Settings2,
+  Inbox,
+  Users,
 } from 'lucide-react';
 import { AdminPortfolio } from './AdminPortfolio.tsx';
 import { AdminBookings } from './AdminBookings.tsx';
 import { AdminStudioConfig } from './AdminStudioConfig.tsx';
+import { AdminInquiries } from './AdminInquiries.tsx';
+import { AdminCRM } from './AdminCRM.tsx';
 import { useStudio } from '../../context/StudioContext.tsx';
 
 interface AdminPortalProps {
@@ -19,14 +23,18 @@ interface AdminPortalProps {
   onClose: () => void;
 }
 
+type AdminTab = 'bookings' | 'enquiries' | 'portfolio' | 'setup' | 'records';
+
 export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => {
-  const [activeTab, setActiveTab] = useState<'bookings' | 'portfolio' | 'setup'>('bookings');
+  const [activeTab, setActiveTab] = useState<AdminTab>('bookings');
   const {
     portfolio,
     bookings,
+    inquiries,
     isAuthReady,
     firebaseOwnerVerified,
     authError,
+    dbError,
     currentUser,
     loginWithGoogle,
     logoutAdmin,
@@ -37,6 +45,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
 
   const publishedPortfolioCount = portfolio.filter((p) => p.isVisible).length;
   const pendingBookingsCount = bookings.filter((b) => b.bookingStatus === 'Pending Verification').length;
+  const openInquiriesCount = inquiries.filter((i) => i.status === 'New').length;
 
   const handleGoogleLogin = async () => {
     setSigningIn(true);
@@ -46,6 +55,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
       setSigningIn(false);
     }
   };
+
+  const tabs: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'bookings', label: 'Bookings', icon: <CalendarCheck2 className="w-3.5 h-3.5" /> },
+    { id: 'enquiries', label: 'Enquiries', icon: <Inbox className="w-3.5 h-3.5" /> },
+    { id: 'portfolio', label: 'My Work', icon: <Film className="w-3.5 h-3.5" /> },
+    { id: 'setup', label: 'Studio Setup', icon: <Settings2 className="w-3.5 h-3.5" /> },
+    { id: 'records', label: 'Records & Audit', icon: <Users className="w-3.5 h-3.5" /> },
+  ];
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-[#08090D] flex flex-col">
@@ -68,7 +85,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
             </h1>
             <p className="text-[11px] text-[#9CA3B2]">
               {firebaseOwnerVerified
-                ? `${bookings.length} bookings (${pendingBookingsCount} pending) • ${publishedPortfolioCount} published work`
+                ? `${bookings.length} bookings (${pendingBookingsCount} pending) • ${openInquiriesCount} new enquiries • ${publishedPortfolioCount} published`
                 : 'Owner authentication required'}
             </p>
           </div>
@@ -76,45 +93,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
 
         {/* Tab Switcher (Owner Verified Only) */}
         {firebaseOwnerVerified && (
-          <div className="hidden sm:flex items-center gap-1.5 p-1 rounded-2xl bg-[#101219] border border-white/10 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => setActiveTab('bookings')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all ${
-                activeTab === 'bookings'
-                  ? 'bg-[#D6B27C] text-[#0A0B0F] font-bold shadow'
-                  : 'text-[#9CA3B2] hover:text-white'
-              }`}
-            >
-              <CalendarCheck2 className="w-3.5 h-3.5" />
-              <span>Bookings</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('portfolio')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all ${
-                activeTab === 'portfolio'
-                  ? 'bg-[#D6B27C] text-[#0A0B0F] font-bold shadow'
-                  : 'text-[#9CA3B2] hover:text-white'
-              }`}
-            >
-              <Film className="w-3.5 h-3.5" />
-              <span>My Work</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('setup')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all ${
-                activeTab === 'setup'
-                  ? 'bg-[#D6B27C] text-[#0A0B0F] font-bold shadow'
-                  : 'text-[#9CA3B2] hover:text-white'
-              }`}
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              <span>Studio Setup</span>
-            </button>
+          <div className="hidden lg:flex items-center gap-1 p-1 rounded-2xl bg-[#101219] border border-white/10 text-xs font-semibold">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all whitespace-nowrap ${
+                  activeTab === tab.id
+                    ? 'bg-[#D6B27C] text-[#0A0B0F] font-bold shadow'
+                    : 'text-[#9CA3B2] hover:text-white'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            ))}
           </div>
         )}
 
@@ -142,35 +136,33 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
         </div>
       </header>
 
-      {/* Mobile Tab Selector */}
+      {/* Mobile / Tablet Tab Selector */}
       {firebaseOwnerVerified && (
-        <div className="sm:hidden grid grid-cols-3 border-b border-white/10 bg-[#101219] p-2 text-xs font-semibold gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('bookings')}
-            className={`py-2 px-2 rounded-lg ${activeTab === 'bookings' ? 'bg-[#D6B27C] text-[#0A0B0F]' : 'text-[#9CA3B2]'}`}
-          >
-            Bookings
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('portfolio')}
-            className={`py-2 px-2 rounded-lg ${activeTab === 'portfolio' ? 'bg-[#D6B27C] text-[#0A0B0F]' : 'text-[#9CA3B2]'}`}
-          >
-            My Work
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('setup')}
-            className={`py-2 px-2 rounded-lg ${activeTab === 'setup' ? 'bg-[#D6B27C] text-[#0A0B0F]' : 'text-[#9CA3B2]'}`}
-          >
-            Studio Setup
-          </button>
+        <div className="lg:hidden flex overflow-x-auto border-b border-white/10 bg-[#101219] p-2 text-xs font-semibold gap-1.5">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`py-2 px-3 rounded-lg whitespace-nowrap ${
+                activeTab === tab.id ? 'bg-[#D6B27C] text-[#0A0B0F] font-bold' : 'text-[#9CA3B2]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       )}
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {dbError && (
+          <div className="p-3.5 rounded-xl border border-red-500/30 bg-red-500/10 text-xs text-red-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span>{dbError}</span>
+          </div>
+        )}
+
         {!isAuthReady ? (
           <div className="flex items-center justify-center py-24 text-xs text-[#9CA3B2] gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-[#D6B27C]" />
@@ -185,7 +177,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
             <div className="space-y-2">
               <h2 className="text-xl font-display font-bold text-white">Owner Access Only</h2>
               <p className="text-xs text-[#9CA3B2] leading-relaxed">
-                Sign in with Harsha’s verified studio Google account to manage bookings, verify 50% advance payments, configure Payment QR/WhatsApp, and publish My Work projects.
+                Sign in with Harsha’s verified studio Google account to manage bookings, verify 50% advance payments, configure Payment QR/WhatsApp, review enquiries, and publish My Work projects.
               </p>
             </div>
 
@@ -209,12 +201,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ isOpen, onClose }) => 
         ) : (
           <>
             {activeTab === 'bookings' && <AdminBookings />}
+            {activeTab === 'enquiries' && <AdminInquiries />}
             {activeTab === 'portfolio' && <AdminPortfolio />}
             {activeTab === 'setup' && <AdminStudioConfig />}
+            {activeTab === 'records' && <AdminCRM />}
           </>
         )}
       </main>
     </div>
   );
 };
-

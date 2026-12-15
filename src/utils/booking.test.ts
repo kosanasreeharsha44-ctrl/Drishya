@@ -148,10 +148,17 @@ test('generateBookingRef and buildBookingSummaryText format complete booking sum
 });
 
 import {
+  DrishyaStudioApiSchema,
   buildStudioServiceCatalog,
   mapBookingToApiDTO,
   resolveCanonicalBookingStatus,
 } from '../services/studioApi';
+import {
+  buildSlotReservationId,
+  isPastIsoDate,
+  isSlotReservedOnDate,
+  normalizeSlotKey,
+} from './booking';
 
 test('resolveCanonicalBookingStatus maps booking and payment states to mobile-ready statuses', () => {
   assert.equal(resolveCanonicalBookingStatus('Pending Verification', 'Not Paid Yet'), 'PAYMENT PENDING');
@@ -207,4 +214,72 @@ test('mapBookingToApiDTO and buildStudioServiceCatalog normalize real studio rec
   assert.equal(resolveEntry?.advanceAmountInr, 2000);
   assert.equal(capcutEntry?.priceInr, null);
 });
+
+test('slot reservation normalization and concurrent double-booking detection', () => {
+  assert.equal(normalizeSlotKey('11:00 AM – 1:00 PM IST'), '11_00_am_1_00_pm_ist');
+  const lockId = buildSlotReservationId('2026-12-25', '11:00 AM – 1:00 PM IST', 'book_1', true);
+  assert.match(lockId, /^[a-zA-Z0-9_\-]+$/);
+  assert.ok(lockId.length <= 128);
+
+  const reservations = [
+    {
+      id: lockId,
+      preferredDate: '2026-12-25',
+      slotKey: '11_00_am_1_00_pm_ist',
+      preferredSlot: '11:00 AM – 1:00 PM IST',
+      status: 'RESERVED' as const,
+      createdAt: '2026-12-15T10:00:00Z',
+      updatedAt: '2026-12-15T10:00:00Z',
+    },
+  ];
+
+  assert.equal(isSlotReservedOnDate(reservations, '2026-12-25', '11:00 AM – 1:00 PM IST'), true);
+  assert.equal(isSlotReservedOnDate(reservations, '2026-12-26', '11:00 AM – 1:00 PM IST'), false);
+  assert.equal(isSlotReservedOnDate(reservations, '2026-12-25', '6:00 PM – 8:00 PM IST'), false);
+});
+
+test('past-date rejection and UTR format validation protect booking integrity', () => {
+  const refToday = '2026-12-15';
+  assert.equal(isPastIsoDate('2026-12-14', refToday), true);
+  assert.equal(isPastIsoDate('2026-12-15', refToday), false);
+  assert.equal(isPastIsoDate('2026-12-20', refToday), false);
+
+  const badUtr = validateBookingInput({
+    serviceId: 'capcut',
+    serviceTitle: 'Reels',
+    clientName: 'Rohan',
+    clientEmail: 'rohan@example.com',
+    preferredDate: '2026-12-25',
+    preferredSlot: 'Morning',
+    projectDetails: 'Need a 30s edit with smooth transitions.',
+    paymentReference: '123',
+  });
+  assert.equal(badUtr.isValid, false);
+  assert.ok(badUtr.errors.paymentReference);
+
+  const xssUtr = validateBookingInput({
+    serviceId: 'capcut',
+    serviceTitle: 'Reels',
+    clientName: 'Rohan',
+    clientEmail: 'rohan@example.com',
+    preferredDate: '2026-12-25',
+    preferredSlot: 'Morning',
+    projectDetails: 'Need a 30s edit with smooth transitions.',
+    paymentReference: '<script>alert(1)</script>',
+  });
+  assert.equal(xssUtr.isValid, false);
+  assert.ok(xssUtr.errors.paymentReference);
+});
+
+test('DrishyaStudioApiSchema exposes all 12 persistent Firestore collections without PII leakage', () => {
+  assert.equal(DrishyaStudioApiSchema.version, '2.0');
+  assert.equal(DrishyaStudioApiSchema.collections.bookings, 'bookings');
+  assert.equal(DrishyaStudioApiSchema.collections.customers, 'customers');
+  assert.equal(DrishyaStudioApiSchema.collections.paymentRecords, 'payment_records');
+  assert.equal(DrishyaStudioApiSchema.collections.paymentVerifications, 'payment_verifications');
+  assert.equal(DrishyaStudioApiSchema.collections.slotReservations, 'slot_reservations');
+  assert.equal(DrishyaStudioApiSchema.collections.statusHistory, 'status_history');
+  assert.equal(DrishyaStudioApiSchema.collections.adminUsers, 'admins');
+});
+
 

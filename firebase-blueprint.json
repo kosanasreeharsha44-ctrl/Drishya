@@ -1,84 +1,173 @@
 {
   "entities": {
-    "inquiry": {
-      "title": "Inquiry",
-      "description": "Client contact inquiry for video editing or design",
+    "admin_user": {
+      "title": "AdminUser",
+      "description": "Authorized studio administrator profile bound to verified Firebase Auth UID",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "customer": {
+      "title": "CustomerProfile",
+      "description": "Private customer profile isolated from public access",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "maxLength": 120 },
         "email": { "type": "string", "maxLength": 160 },
         "phone": { "type": "string", "maxLength": 40 },
-        "service": { "type": "string", "maxLength": 64 },
-        "deadline": { "type": "string", "maxLength": 32 },
-        "details": { "type": "string", "maxLength": 3000 },
+        "instagramHandle": { "type": "string", "maxLength": 80 },
+        "lastBookingId": { "type": "string", "maxLength": 128 },
+        "lastBookingRef": { "type": "string", "maxLength": 32 },
+        "totalBookings": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "email", "totalBookings", "createdAt", "updatedAt"]
+    },
+    "studio_service": {
+      "title": "StudioService",
+      "description": "Studio editing service definition with optional transparent INR pricing",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["video_editing", "photo_editing", "creative_vfx", "mobile_editing", "general"] },
+        "appName": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "priceInr": { "type": "number" },
+        "advancePercent": { "type": "number" },
+        "turnaround": { "type": "string", "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "category", "advancePercent", "isActive", "order", "createdAt", "updatedAt"]
+    },
+    "available_slot": {
+      "title": "AvailableSlot",
+      "description": "Owner-configured studio booking time slot",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 80 },
+        "dayWindow": { "type": "string", "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "label", "isActive", "order", "createdAt", "updatedAt"]
+    },
+    "slot_reservation": {
+      "title": "SlotReservation",
+      "description": "PII-free atomic slot reservation lock preventing double-booking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "preferredDate": { "type": "string", "maxLength": 32 },
+        "slotKey": { "type": "string", "maxLength": 80 },
+        "preferredSlot": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["RESERVED", "CONFIRMED"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "preferredDate", "slotKey", "preferredSlot", "status", "createdAt", "updatedAt"]
+    },
+    "booking": {
+      "title": "Booking",
+      "description": "Client creative service booking with 50% advance payment tracking and manual verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingRef": { "type": "string", "maxLength": 32 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "slotReservationId": { "type": "string", "maxLength": 128 },
+        "paymentRecordId": { "type": "string", "maxLength": 128 },
+        "serviceId": { "type": "string", "maxLength": 64 },
+        "serviceTitle": { "type": "string", "maxLength": 160 },
+        "appName": { "type": "string", "maxLength": 80 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientEmail": { "type": "string", "maxLength": 160 },
+        "clientPhone": { "type": "string", "maxLength": 40 },
+        "clientInstagram": { "type": "string", "maxLength": 80 },
+        "preferredDate": { "type": "string", "maxLength": 32 },
+        "preferredSlot": { "type": "string", "maxLength": 80 },
+        "projectDetails": { "type": "string", "maxLength": 3000 },
         "referenceLink": { "type": "string", "maxLength": 1000 },
-        "status": { "type": "string", "enum": ["New", "Contacted", "Converted", "Closed"] },
-        "createdAt": { "type": "string", "maxLength": 64 }
+        "totalPriceInr": { "type": "number" },
+        "advanceAmountInr": { "type": "number" },
+        "remainingAmountInr": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Pending Verification", "Advance Verified", "Paid in Full", "Not Paid Yet"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "bookingStatus": { "type": "string", "enum": ["Pending Verification", "Confirmed", "In Progress", "Completed", "Cancelled"] },
+        "canonicalStatus": { "type": "string", "enum": ["PENDING", "PAYMENT PENDING", "PAID", "CONFIRMED", "IN PROGRESS", "COMPLETED", "CANCELLED"] },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "name", "email", "service", "details", "status", "createdAt"]
+      "required": ["id", "bookingRef", "serviceId", "serviceTitle", "clientName", "clientEmail", "preferredDate", "preferredSlot", "projectDetails", "paymentStatus", "bookingStatus", "createdAt"]
     },
-    "creative_concept": {
-      "title": "CreativeConcept",
-      "description": "Creative concept pitch for revenue-share co-creation",
+    "payment_record": {
+      "title": "PaymentRecord",
+      "description": "50% advance and remaining balance ledger tied to a booking",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 120 },
-        "contact": { "type": "string", "maxLength": 160 },
-        "title": { "type": "string", "maxLength": 160 },
-        "description": { "type": "string", "maxLength": 4000 },
-        "category": { "type": "string", "maxLength": 64 },
-        "fileUrl": { "type": "string", "maxLength": 1000 },
-        "consent": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["New", "Reviewing", "Accepted", "Earning", "Paid", "Rejected"] },
-        "createdAt": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "bookingRef": { "type": "string", "maxLength": 32 },
+        "totalAmountInr": { "type": "number" },
+        "advanceAmountInr": { "type": "number" },
+        "remainingAmountInr": { "type": "number" },
+        "paidAmountInr": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Pending Verification", "Advance Verified", "Paid in Full", "Not Paid Yet"] },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "QR", "Bank Transfer", "Pending"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "name", "contact", "title", "description", "consent", "status", "createdAt"]
+      "required": ["id", "bookingId", "bookingRef", "paidAmountInr", "paymentStatus", "paymentMethod", "createdAt", "updatedAt"]
     },
-    "review": {
-      "title": "Review",
-      "description": "Client customer review submitted via completed project link",
+    "payment_verification": {
+      "title": "PaymentVerification",
+      "description": "Client-submitted UTR payment proof pending manual admin verification",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "projectId": { "type": "string", "maxLength": 64 },
-        "projectTitle": { "type": "string", "maxLength": 160 },
-        "clientName": { "type": "string", "maxLength": 120 },
-        "rating": { "type": "number" },
-        "comment": { "type": "string", "maxLength": 1500 },
-        "service": { "type": "string", "maxLength": 64 },
-        "isApproved": { "type": "boolean" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "bookingRef": { "type": "string", "maxLength": 32 },
+        "paymentRecordId": { "type": "string", "maxLength": 128 },
+        "submittedUtr": { "type": "string", "maxLength": 120 },
+        "verificationStatus": { "type": "string", "enum": ["Pending", "Verified", "Rejected"] },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "projectId", "clientName", "rating", "comment", "isApproved", "createdAt"]
-    },
-    "project": {
-      "title": "Project",
-      "description": "Production video editing and creative project",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "clientName": { "type": "string", "maxLength": 120 },
-        "clientContact": { "type": "string", "maxLength": 160 },
-        "service": { "type": "string", "maxLength": 64 },
-        "title": { "type": "string", "maxLength": 160 },
-        "description": { "type": "string", "maxLength": 4000 },
-        "startDate": { "type": "string", "maxLength": 32 },
-        "deadline": { "type": "string", "maxLength": 32 },
-        "deliveredDate": { "type": "string", "maxLength": 32 },
-        "status": { "type": "string", "enum": ["Pending", "In Progress", "Review", "Completed"] },
-        "progressPercent": { "type": "number" },
-        "createdAt": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "clientName", "service", "title", "status", "createdAt"]
+      "required": ["id", "bookingId", "bookingRef", "submittedUtr", "verificationStatus", "verifiedBy", "submittedAt", "verifiedAt", "createdAt"]
     },
     "portfolio": {
       "title": "PortfolioItem",
       "description": "Real video editing, Reel, poster, or color grading showcase project",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "type": { "type": "string", "enum": ["video", "poster", "before_after"] },
         "title": { "type": "string", "maxLength": 140 },
         "category": { "type": "string", "enum": ["all", "videos", "posters", "photo_edits"] },
@@ -98,56 +187,187 @@
       },
       "required": ["id", "type", "title", "category", "mediaUrl", "order", "isVisible", "createdAt"]
     },
-    "booking": {
-      "title": "Booking",
-      "description": "Client creative service booking with 50% advance payment tracking and manual verification",
+    "portfolio_media": {
+      "title": "PortfolioMedia",
+      "description": "Tracked media assets uploaded to Firebase Storage for portfolio or studio payment QR",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "bookingRef": { "type": "string", "maxLength": 32 },
-        "serviceId": { "type": "string", "maxLength": 64 },
-        "serviceTitle": { "type": "string", "maxLength": 160 },
-        "appName": { "type": "string", "maxLength": 80 },
-        "clientName": { "type": "string", "maxLength": 120 },
-        "clientEmail": { "type": "string", "maxLength": 160 },
-        "clientPhone": { "type": "string", "maxLength": 40 },
-        "clientInstagram": { "type": "string", "maxLength": 80 },
-        "preferredDate": { "type": "string", "maxLength": 32 },
-        "preferredSlot": { "type": "string", "maxLength": 80 },
-        "projectDetails": { "type": "string", "maxLength": 3000 },
-        "referenceLink": { "type": "string", "maxLength": 1000 },
-        "totalPriceInr": { "type": "number" },
-        "advanceAmountInr": { "type": "number" },
-        "remainingAmountInr": { "type": "number" },
-        "paymentStatus": { "type": "string", "enum": ["Pending Verification", "Advance Verified", "Paid in Full", "Not Paid Yet"] },
-        "paymentReference": { "type": "string", "maxLength": 120 },
-        "bookingStatus": { "type": "string", "enum": ["Pending Verification", "Confirmed", "In Progress", "Completed", "Cancelled"] },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "portfolioId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["video", "thumbnail", "poster", "studio_qr"] },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "downloadUrl": { "type": "string", "maxLength": 2048 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "isPublic": { "type": "boolean" },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["id", "bookingRef", "serviceId", "serviceTitle", "clientName", "clientEmail", "preferredDate", "preferredSlot", "projectDetails", "paymentStatus", "bookingStatus", "createdAt"]
+      "required": ["id", "kind", "storagePath", "downloadUrl", "mimeType", "sizeBytes", "isPublic", "createdAt", "updatedAt"]
+    },
+    "inquiry": {
+      "title": "Inquiry",
+      "description": "Client contact inquiry for video editing or design",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "service": { "type": "string", "maxLength": 64 },
+        "deadline": { "type": "string", "maxLength": 32 },
+        "details": { "type": "string", "maxLength": 3000 },
+        "referenceLink": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["New", "Contacted", "Converted", "Closed"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "email", "service", "details", "status", "createdAt"]
+    },
+    "status_history": {
+      "title": "StatusHistory",
+      "description": "Immutable status transition audit trail across bookings, payments, projects, and enquiries",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["booking", "payment", "project", "inquiry", "concept"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "entityRef": { "type": "string", "maxLength": 64 },
+        "previousStatus": { "type": "string", "maxLength": 64 },
+        "newStatus": { "type": "string", "maxLength": 64 },
+        "changedBy": { "type": "string", "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "entityType", "entityId", "previousStatus", "newStatus", "changedBy", "createdAt"]
     },
     "studio_config": {
-      "title": "StudioPublicConfig",
-      "description": "Owner-configured public booking rates, available slots, WhatsApp contact, and payment QR/UPI details",
+      "title": "StudioConfig",
+      "description": "Application configuration split into public booking config and owner-only private settings",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "whatsappNumber": { "type": "string", "maxLength": 24 },
         "upiId": { "type": "string", "maxLength": 120 },
         "paymentQrDataUrl": { "type": "string", "maxLength": 250000 },
+        "paymentQrStoragePath": { "type": "string", "maxLength": 300 },
         "paymentInstructions": { "type": "string", "maxLength": 1000 },
         "availableSlots": { "type": "array" },
         "serviceRates": { "type": "array" },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "instagramHandle": { "type": "string", "maxLength": 80 },
+        "autoReplyTemplate": { "type": "string", "maxLength": 2000 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "updatedAt"]
+    },
+    "creative_concept": {
+      "title": "CreativeConcept",
+      "description": "Creative concept pitch for revenue-share co-creation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "contact": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "category": { "type": "string", "maxLength": 64 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
+        "consent": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["New", "Reviewing", "Accepted", "Earning", "Paid", "Rejected"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "contact", "title", "description", "consent", "status", "createdAt"]
+    },
+    "review": {
+      "title": "Review",
+      "description": "Client customer review moderated by studio owner",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectTitle": { "type": "string", "maxLength": 160 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1500 },
+        "service": { "type": "string", "maxLength": 64 },
+        "isApproved": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "projectId", "clientName", "rating", "comment", "isApproved", "createdAt"]
+    },
+    "project": {
+      "title": "Project",
+      "description": "Production video editing and creative project",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientContact": { "type": "string", "maxLength": 160 },
+        "service": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "deadline": { "type": "string", "maxLength": 32 },
+        "deliveredDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Review", "Completed"] },
+        "progressPercent": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "clientName", "service", "title", "status", "createdAt"]
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": "admin_user",
+      "description": "Authorized admin accounts bound to verified Firebase UID"
+    },
+    "/customers/{customerId}": {
+      "schema": "customer",
+      "description": "Customer profiles isolated for owner-only access"
+    },
+    "/services/{serviceId}": {
+      "schema": "studio_service",
+      "description": "Configured studio creative services and pricing"
+    },
+    "/available_slots/{slotId}": {
+      "schema": "available_slot",
+      "description": "Owner-configured studio booking time slots"
+    },
+    "/slot_reservations/{reservationId}": {
+      "schema": "slot_reservation",
+      "description": "PII-free atomic slot reservation lock preventing double-booking"
+    },
+    "/bookings/{bookingId}": {
+      "schema": "booking",
+      "description": "Client service bookings and manual 50% advance payment verification records"
+    },
+    "/payment_records/{paymentId}": {
+      "schema": "payment_record",
+      "description": "50% advance and remaining balance records linked to bookings"
+    },
+    "/payment_verifications/{verificationId}": {
+      "schema": "payment_verification",
+      "description": "Client UTR submissions and manual verification logs"
+    },
+    "/portfolio/{portfolioId}": {
+      "schema": "portfolio",
+      "description": "Published and draft portfolio video and visual projects"
+    },
+    "/portfolio_media/{mediaId}": {
+      "schema": "portfolio_media",
+      "description": "Uploaded media assets stored in Firebase Storage"
+    },
     "/inquiries/{inquiryId}": {
       "schema": "inquiry",
-      "description": "Client inquiries"
+      "description": "Customer enquiries"
+    },
+    "/status_history/{historyId}": {
+      "schema": "status_history",
+      "description": "Status change audit history across bookings, payments, projects, and enquiries"
+    },
+    "/studio_config/{configId}": {
+      "schema": "studio_config",
+      "description": "Public studio configuration (public) and owner-only settings (private)"
     },
     "/creative_concepts/{conceptId}": {
       "schema": "creative_concept",
@@ -160,18 +380,6 @@
     "/projects/{projectId}": {
       "schema": "project",
       "description": "Studio client projects"
-    },
-    "/portfolio/{portfolioId}": {
-      "schema": "portfolio",
-      "description": "Published and draft portfolio video and visual projects"
-    },
-    "/bookings/{bookingId}": {
-      "schema": "booking",
-      "description": "Client service bookings and manual 50% advance payment verification records"
-    },
-    "/studio_config/{configId}": {
-      "schema": "studio_config",
-      "description": "Owner-configured booking rates, slots, WhatsApp number, and UPI/QR payment details"
     }
   }
 }

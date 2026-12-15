@@ -82,20 +82,36 @@ export function mapBookingToApiDTO(
   };
 }
 
-export function buildStudioServiceCatalog(config: StudioPublicConfig): ApiServiceDTO[] {
+export function buildStudioServiceCatalog(
+  config: StudioPublicConfig,
+  persistedServices: {
+    id: string;
+    title: string;
+    category: ApiServiceDTO['category'];
+    priceInr: number | null;
+    turnaround?: string;
+    isActive: boolean;
+  }[] = []
+): ApiServiceDTO[] {
+  const activeServicesMap = new Map(
+    persistedServices.filter((s) => s.isActive).map((s) => [s.id, s])
+  );
+
   return STUDIO_APPS.map((app) => {
+    const svc = activeServicesMap.get(app.id);
     const rate =
       config.serviceRates.find((r) => r.id === app.id) ||
       config.serviceRates.find((r) => r.id === app.bookingServiceKey) ||
       null;
-    const split = calculateAdvanceSplit(rate?.priceInr ?? null);
+    const priceInr = svc?.priceInr ?? rate?.priceInr ?? null;
+    const split = calculateAdvanceSplit(priceInr);
     return {
       id: app.id,
-      title: app.bookingServiceTitle,
-      category: app.category,
+      title: svc?.title || app.bookingServiceTitle,
+      category: svc?.category || app.category,
       priceInr: split.totalPriceInr,
       advanceAmountInr: split.advanceAmountInr,
-      turnaround: rate?.turnaround || '',
+      turnaround: svc?.turnaround || rate?.turnaround || '',
     };
   });
 }
@@ -107,16 +123,26 @@ export function getPublishedPortfolioFeed(items: PortfolioItem[]): PortfolioItem
 }
 
 /**
- * Clean client-ready API facade exposing normalized studio endpoints
- * for web components and future mobile client bindings.
+ * Clean client-ready API facade exposing normalized studio endpoints & collection contracts
+ * for web components and future Android / iOS mobile client bindings.
  */
 export const DrishyaStudioApiSchema = {
-  version: '1.0',
+  version: '2.0',
   collections: {
+    adminUsers: 'admins',
+    customers: 'customers',
+    services: 'services',
     bookings: 'bookings',
+    availableSlots: 'available_slots',
+    slotReservations: 'slot_reservations',
+    paymentRecords: 'payment_records',
+    paymentVerifications: 'payment_verifications',
     portfolio: 'portfolio',
+    portfolioMedia: 'portfolio_media',
     inquiries: 'inquiries',
-    studioConfig: 'studio_config/public',
+    statusHistory: 'status_history',
+    studioConfigPublic: 'studio_config/public',
+    studioConfigPrivate: 'studio_config/private',
   },
   statuses: [
     'PENDING',

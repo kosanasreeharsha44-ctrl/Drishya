@@ -23,6 +23,8 @@ import {
   buildBookingSummaryText,
   buildWhatsAppShareUrl,
   calculateAdvanceSplit,
+  isPastIsoDate,
+  isSlotReservedOnDate,
   normalizeWhatsappNumber,
   validateBookingInput,
 } from '../../utils/booking.ts';
@@ -83,7 +85,15 @@ function getTomorrowIsoDate(): string {
 }
 
 export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
-  const { studioConfig, settings, submitBooking } = useStudio();
+  const {
+    studioConfig,
+    settings,
+    services,
+    availableSlots,
+    slotReservations,
+    submitBooking,
+    submitBookingPaymentReference,
+  } = useStudio();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [selectedServiceId, setSelectedServiceId] = useState<string>('video_editing');
@@ -105,6 +115,9 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
+  const [postUtrInput, setPostUtrInput] = useState('');
+  const [postUtrSubmitting, setPostUtrSubmitting] = useState(false);
+  const [postUtrMessage, setPostUtrMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
 
@@ -115,6 +128,8 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
     setSelectedServiceTitle(prefill.serviceTitle);
     setSelectedAppName(prefill.appName || '');
     setConfirmedBooking(null);
+    setPostUtrMessage(null);
+    setPostUtrInput('');
     setErrors({});
     setStep(1);
   }, [prefill]);
@@ -131,26 +146,64 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
         });
       }
     }
+    for (const svc of services) {
+      if (svc.isActive && !merged.some((m) => m.serviceId === svc.id)) {
+        merged.push({
+          serviceId: svc.id,
+          serviceTitle: svc.title,
+          appName: svc.appName,
+        });
+      }
+    }
     return merged;
-  }, []);
+  }, [services]);
 
-  // Look up real configured pricing by exact serviceId or fallback category
+  // Look up real configured pricing from services collection or studioConfig.serviceRates
   const configuredRate = useMemo(() => {
+    const fromServices = services.find((s) => s.isActive && s.id === selectedServiceId);
+    if (fromServices && fromServices.priceInr && fromServices.priceInr > 0) {
+      return {
+        id: fromServices.id,
+        title: fromServices.title,
+        priceInr: fromServices.priceInr,
+        turnaround: fromServices.turnaround || '',
+      };
+    }
+
     const exact = studioConfig.serviceRates.find((r) => r.id === selectedServiceId);
     if (exact && exact.priceInr && exact.priceInr > 0) return exact;
 
     const appDef = STUDIO_APPS.find((a) => a.id === selectedServiceId);
     if (appDef) {
+      const catService = services.find((s) => s.isActive && s.id === appDef.bookingServiceKey);
+      if (catService && catService.priceInr && catService.priceInr > 0) {
+        return {
+          id: catService.id,
+          title: catService.title,
+          priceInr: catService.priceInr,
+          turnaround: catService.turnaround || '',
+        };
+      }
       const catMatch = studioConfig.serviceRates.find((r) => r.id === appDef.bookingServiceKey);
       if (catMatch && catMatch.priceInr && catMatch.priceInr > 0) return catMatch;
     }
     return exact || null;
-  }, [studioConfig.serviceRates, selectedServiceId]);
+  }, [services, studioConfig.serviceRates, selectedServiceId]);
+
+  const activeSlotLabels = useMemo(() => {
+    const fromCollection = availableSlots.filter((s) => s.isActive).map((s) => s.label);
+    return fromCollection.length > 0 ? fromCollection : studioConfig.availableSlots;
+  }, [availableSlots, studioConfig.availableSlots]);
 
   const advanceSplit = calculateAdvanceSplit(configuredRate?.priceInr ?? null);
-  const hasRealSlots = studioConfig.availableSlots.length > 0;
+  const hasRealSlots = activeSlotLabels.length > 0;
+  const firstOpenRealSlot = useMemo(() => {
+    if (!hasRealSlots) return '';
+    return activeSlotLabels.find((slot) => !isSlotReservedOnDate(slotReservations, preferredDate, slot)) || '';
+  }, [hasRealSlots, activeSlotLabels, slotReservations, preferredDate]);
+
   const effectiveSlot = hasRealSlots
-    ? preferredSlot || studioConfig.availableSlots[0] || ''
+    ? preferredSlot || firstOpenRealSlot
     : customSlotNote.trim() || preferredSlot;
 
   const hasPaymentQrOrUpi = Boolean(studioConfig.paymentQrDataUrl || studioConfig.upiId.trim());
@@ -177,11 +230,15 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
       const nextErrors: Record<string, string> = {};
       if (!preferredDate) {
         nextErrors.preferredDate = 'Please select a preferred date.';
+      } else if (isPastIsoDate(preferredDate)) {
+        nextErrors.preferredDate = 'Please select today or a future date.';
       }
       if (!effectiveSlot.trim()) {
         nextErrors.preferredSlot = hasRealSlots
-          ? 'Please select one of the available slots.'
+          ? 'All slots for this date are reserved or unavailable. Pick another date.'
           : 'Please pick a preferred time window or enter your preferred time.';
+      } else if (isSlotReservedOnDate(slotReservations, preferredDate, effectiveSlot)) {
+        nextErrors.preferredSlot = 'This slot is already reserved for the selected date. Choose another slot.';
       }
       if (Object.keys(nextErrors).length > 0) {
         setErrors(nextErrors);
@@ -388,6 +445,75 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
                   <strong className="text-white">Next step:</strong> Harsha manually verifies every advance transaction and slot before moving your booking from <span className="text-amber-300 font-mono">Pending Verification</span> to <span className="text-emerald-300 font-mono">Confirmed</span>. Share your footage or raw files anytime via the channels below.
                 </p>
               </div>
+
+              {/* Optional Post-Booking UTR Proof Submission */}
+              {!confirmedBooking.paymentReference && (
+                <div className="rounded-2xl border border-[#D6B27C]/30 bg-[#151310] p-4 space-y-3">
+                  <div className="text-xs font-semibold text-[#D6B27C]">
+                    Already transferred the 50% advance? Submit your UTR / Transaction ID
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={postUtrInput}
+                      onChange={(e) => setPostUtrInput(e.target.value)}
+                      placeholder="Enter 12-digit UTR / UPI reference"
+                      className="flex-1 rounded-xl border border-white/12 bg-[#0A0B10] px-3.5 py-2 text-xs font-mono text-white placeholder-white/25 focus:border-[#D6B27C] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={postUtrSubmitting}
+                      onClick={async () => {
+                        setPostUtrMessage(null);
+                        setPostUtrSubmitting(true);
+                        try {
+                          const res = await submitBookingPaymentReference({
+                            bookingId: confirmedBooking.id,
+                            bookingRef: confirmedBooking.bookingRef,
+                            paymentRecordId: confirmedBooking.paymentRecordId,
+                            submittedUtr: postUtrInput,
+                          });
+                          if (!res.success || !res.verification) {
+                            setPostUtrMessage({
+                              type: 'err',
+                              text: res.error || 'Could not submit UTR.',
+                            });
+                            return;
+                          }
+                          setConfirmedBooking((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  paymentReference: res.verification!.submittedUtr,
+                                  paymentStatus: 'Pending Verification',
+                                }
+                              : prev
+                          );
+                          setPostUtrMessage({
+                            type: 'ok',
+                            text: 'UTR submitted. Status remains Pending Verification until Harsha confirms receipt.',
+                          });
+                          setPostUtrInput('');
+                        } finally {
+                          setPostUtrSubmitting(false);
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[#D6B27C] hover:bg-[#E2C290] disabled:opacity-50 text-[#0A0B0F] text-xs font-bold whitespace-nowrap"
+                    >
+                      {postUtrSubmitting ? 'Submitting...' : 'Submit UTR Proof'}
+                    </button>
+                  </div>
+                  {postUtrMessage && (
+                    <p
+                      className={`text-[11px] ${
+                        postUtrMessage.type === 'ok' ? 'text-emerald-300' : 'text-red-400'
+                      }`}
+                    >
+                      {postUtrMessage.text}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Action Channels: WhatsApp (if configured), Instagram, Email, Copy Summary */}
               {(() => {
@@ -624,20 +750,32 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
                             Available Studio Slots <span className="text-[#D6B27C]">*</span>
                           </label>
                           <div className="grid grid-cols-1 gap-2">
-                            {studioConfig.availableSlots.map((slot) => (
-                              <button
-                                key={slot}
-                                type="button"
-                                onClick={() => setPreferredSlot(slot)}
-                                className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium text-left transition-colors ${
-                                  effectiveSlot === slot
-                                    ? 'border-[#D6B27C] bg-[#191612] text-white'
-                                    : 'border-white/10 bg-[#0A0B10] text-[#C9CDD6] hover:border-white/25'
-                                }`}
-                              >
-                                {slot}
-                              </button>
-                            ))}
+                            {activeSlotLabels.map((slot) => {
+                              const reserved = isSlotReservedOnDate(slotReservations, preferredDate, slot);
+                              const isSelected = !reserved && effectiveSlot === slot;
+                              return (
+                                <button
+                                  key={slot}
+                                  type="button"
+                                  disabled={reserved}
+                                  onClick={() => setPreferredSlot(slot)}
+                                  className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium text-left transition-colors flex items-center justify-between gap-2 ${
+                                    reserved
+                                      ? 'border-white/5 bg-[#07080C] text-[#6E7587] cursor-not-allowed'
+                                      : isSelected
+                                      ? 'border-[#D6B27C] bg-[#191612] text-white'
+                                      : 'border-white/10 bg-[#0A0B10] text-[#C9CDD6] hover:border-white/25'
+                                  }`}
+                                >
+                                  <span>{slot}</span>
+                                  {reserved && (
+                                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white/5 text-[#8B92A4]">
+                                      Booked
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
                         </>
                       ) : (
@@ -646,23 +784,34 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
                             Preferred Time Window Request <span className="text-[#D6B27C]">*</span>
                           </label>
                           <div className="grid grid-cols-1 gap-2">
-                            {PREFERRED_WINDOW_OPTIONS.map((win) => (
-                              <button
-                                key={win}
-                                type="button"
-                                onClick={() => {
-                                  setPreferredSlot(win);
-                                  setCustomSlotNote('');
-                                }}
-                                className={`px-3.5 py-2 rounded-xl border text-xs text-left transition-colors ${
-                                  preferredSlot === win && !customSlotNote
-                                    ? 'border-[#D6B27C] bg-[#191612] text-white font-semibold'
-                                    : 'border-white/10 bg-[#0A0B10] text-[#C9CDD6] hover:border-white/25'
-                                }`}
-                              >
-                                {win}
-                              </button>
-                            ))}
+                            {PREFERRED_WINDOW_OPTIONS.map((win) => {
+                              const reserved = isSlotReservedOnDate(slotReservations, preferredDate, win);
+                              return (
+                                <button
+                                  key={win}
+                                  type="button"
+                                  disabled={reserved}
+                                  onClick={() => {
+                                    setPreferredSlot(win);
+                                    setCustomSlotNote('');
+                                  }}
+                                  className={`px-3.5 py-2 rounded-xl border text-xs text-left transition-colors flex items-center justify-between gap-2 ${
+                                    reserved
+                                      ? 'border-white/5 bg-[#07080C] text-[#6E7587] cursor-not-allowed'
+                                      : preferredSlot === win && !customSlotNote
+                                      ? 'border-[#D6B27C] bg-[#191612] text-white font-semibold'
+                                      : 'border-white/10 bg-[#0A0B10] text-[#C9CDD6] hover:border-white/25'
+                                  }`}
+                                >
+                                  <span>{win}</span>
+                                  {reserved && (
+                                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-white/5 text-[#8B92A4]">
+                                      Booked
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
                           <input
                             id="booking-window"
@@ -673,7 +822,7 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
                             className="w-full rounded-xl border border-white/12 bg-[#0A0B10] px-3.5 py-2 text-xs text-white placeholder-white/30 focus:border-[#D6B27C] focus:outline-none"
                           />
                           <p className="text-[11px] text-[#8B92A4]">
-                            Live open-slot calendar is unconfigured; Harsha confirms final slot availability manually after receiving your request.
+                            Reserved slots lock automatically per date; Harsha confirms final availability manually.
                           </p>
                         </div>
                       )}
@@ -917,6 +1066,9 @@ export const BookingSection: React.FC<BookingSectionProps> = ({ prefill }) => {
                         placeholder="e.g. UTR 412985741023"
                         className="w-full rounded-xl border border-white/12 bg-[#0A0B10] px-4 py-2.5 text-xs font-mono text-white placeholder-white/25 focus:border-[#D6B27C] focus:outline-none"
                       />
+                      {errors.paymentReference && (
+                        <p className="mt-1 text-[11px] text-red-400">{errors.paymentReference}</p>
+                      )}
                     </div>
                   </div>
                 </div>

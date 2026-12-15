@@ -13,6 +13,43 @@ import { VirtualLaptopOverlay } from './components/studio3d/VirtualLaptopOverlay
 import { VirtualPhoneOverlay } from './components/studio3d/VirtualPhoneOverlay.tsx';
 import type { StudioAppDefinition } from './data/studioApps.ts';
 
+class StudioErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message || 'Unexpected application error' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#08090D] text-[#F2F4FF] flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-white/15 bg-[#101219] p-6 space-y-4 text-center">
+            <h1 className="text-lg font-display font-bold text-white">Unable to Load Studio</h1>
+            <p className="text-xs text-[#9CA3B2] leading-relaxed">
+              A database or rendering error occurred. Please reload the page to reconnect.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-5 py-2.5 rounded-xl bg-[#D6B27C] text-[#0A0B0F] text-xs font-bold uppercase tracking-wider hover:bg-[#E2C290]"
+            >
+              Reload Studio
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function MainApp() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isDesktopOpen, setIsDesktopOpen] = useState(false);
@@ -134,8 +171,10 @@ function MainApp() {
 
 export default function App() {
   return (
-    <StudioProvider>
-      <MainApp />
-    </StudioProvider>
+    <StudioErrorBoundary>
+      <StudioProvider>
+        <MainApp />
+      </StudioProvider>
+    </StudioErrorBoundary>
   );
 }

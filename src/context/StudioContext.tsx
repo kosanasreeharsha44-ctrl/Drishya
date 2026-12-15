@@ -1,17 +1,64 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   collection,
+  deleteDoc,
   doc,
-  setDoc,
+  getDoc,
+  limit,
   onSnapshot,
   query,
-  where,
+  runTransaction,
+  setDoc,
   updateDoc,
-  deleteDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
-import { signInWithPopup, onAuthStateChanged } from 'firebase/auth';
-import { db, auth, googleAuthProvider, handleFirestoreError, OperationType } from '../lib/firebase.ts';
+import { onAuthStateChanged, signInWithPopup } from 'firebase/auth';
+import {
+  auth,
+  db,
+  deleteStorageFileByPath,
+  googleAuthProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase.ts';
+import type {
+  AdminUserRecord,
+  AvailableSlotRecord,
+  Booking,
+  CustomerProfile,
+  FAQItem,
+  IdeaSubmission,
+  Inquiry,
+  LiveDeliveryStats,
+  PaymentRecord,
+  PaymentVerificationRecord,
+  PortfolioItem,
+  PortfolioMediaRecord,
+  Project,
+  ProjectTask,
+  PushNotificationPayload,
+  Review,
+  SlotReservationRecord,
+  StatusHistoryRecord,
+  StudioNotification,
+  StudioPrivateConfig,
+  StudioPublicConfig,
+  StudioServiceRecord,
+  StudioSettings,
+  UserAccount,
+} from '../types/index.ts';
+import { calculateIdeaRevenue, calculateProjectProgress } from '../utils/pricing.ts';
+import { calculateLiveDeliveryStats } from '../utils/deliveryStats.ts';
+import {
+  buildSlotReservationId,
+  calculateAdvanceSplit,
+  checkDuplicateBooking,
+  generateBookingRef,
+  normalizeSlotKey,
+  validateBookingInput,
+} from '../utils/booking.ts';
+import { resolveCanonicalBookingStatus } from '../services/studioApi.ts';
 
 const OWNER_EMAILS = ['unknowneditor910@gmail.com', 'kosanasreeharsha44@gmail.com'];
 
@@ -19,147 +66,133 @@ export function isStudioOwnerEmail(email?: string | null): boolean {
   if (!email) return false;
   return OWNER_EMAILS.includes(email.trim().toLowerCase());
 }
-import type {
-  FAQItem,
-  IdeaSubmission,
-  Inquiry,
-  LiveDeliveryStats,
-  PortfolioItem,
-  Project,
-  ProjectTask,
-  Review,
-  StudioNotification,
-  StudioPublicConfig,
-  StudioSettings,
-  TeamMember,
-  UserAccount,
-  PushNotificationPayload,
-  Booking,
-} from '../types/index.ts';
-import { calculateIdeaRevenue, calculateProjectProgress } from '../utils/pricing.ts';
-import { calculateLiveDeliveryStats, isDeadlineTomorrow } from '../utils/deliveryStats.ts';
-import { calculateAdvanceSplit, checkDuplicateBooking, generateBookingRef } from '../utils/booking.ts';
 
-// Studio Settings with Patch Requirements
-const INITIAL_SETTINGS: StudioSettings = {
+const DEFAULT_SETTINGS: StudioSettings = {
   contactEmail: 'unknowneditor910@gmail.com',
   instagramHandle: 'ur_harsha0',
   heroHeadline: 'See your story differently.',
   heroTagline:
-    'Drishya is directed by Harsha. We craft high-impact cinematic video edits, color grading, and creative co-creation partnerships.',
+    'Drishya is directed by Harsha. Cinematic video editing, color grading, and creative co-creation.',
   autoReplyTemplate:
-    'Hi {NAME},\n\nThank you for reaching out to Drishya! Harsha has received your message regarding {SERVICE}.\n\nWe review all requests within 12–24 hours and will follow up directly on {CONTACT_METHOD} with next steps.\n\nKeep creating,\nHarsha | Founder & Creative Director, Drishya\nInstagram: @ur_harsha0',
+    'Hi {NAME},\n\nThank you for reaching out to Drishya! Harsha has received your message regarding {SERVICE}.\n\nWe review all requests within 12-24 hours and will follow up directly on {CONTACT_METHOD} with next steps.\n\nHarsha | Drishya Studio\nInstagram: @ur_harsha0',
   enableTwoFactor: true,
-  backupLastRun: new Date().toISOString(),
+  backupLastRun: '',
 };
 
-// Default System Users (for testing Owner, Admin, and Team roles)
-const INITIAL_TEAM: TeamMember[] = [
-  {
-    id: 'user-harsha-owner',
-    name: 'Harsha (Owner)',
-    email: 'unknowneditor910@gmail.com',
-    role: 'owner',
-    skills: ['Director', 'Color Grading', 'Sound Design'],
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'user-admin-1',
-    name: 'Content & Project Admin',
-    email: 'admin@drishya.studio',
-    role: 'admin',
-    skills: ['Content Management', 'Client Relations'],
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'user-team-1',
-    name: 'Associate Video Editor',
-    email: 'team@drishya.studio',
-    role: 'team',
-    skills: ['Rough Cuts', 'Audio Sync'],
-    createdAt: new Date().toISOString(),
-  },
+const EMPTY_STUDIO_CONFIG: StudioPublicConfig = {
+  id: 'public',
+  whatsappNumber: '',
+  upiId: '',
+  paymentQrDataUrl: '',
+  paymentQrStoragePath: '',
+  paymentInstructions: '',
+  availableSlots: [],
+  serviceRates: [],
+  updatedAt: '',
+};
+
+const EMPTY_PRIVATE_CONFIG: StudioPrivateConfig = {
+  id: 'private',
+  contactEmail: DEFAULT_SETTINGS.contactEmail,
+  instagramHandle: DEFAULT_SETTINGS.instagramHandle,
+  autoReplyTemplate: DEFAULT_SETTINGS.autoReplyTemplate,
+  updatedAt: '',
+};
+
+const LEGACY_LOCAL_STORAGE_KEYS = [
+  'drishya_clean_settings_v2',
+  'drishya_clean_projects_v2',
+  'drishya_clean_inquiries_v2',
+  'drishya_clean_ideas_v2',
+  'drishya_clean_portfolio_v2',
+  'drishya_clean_reviews_v2',
+  'drishya_clean_team_v2',
+  'drishya_clean_user_v2',
+  'drishya_clean_faqs_v2',
+  'drishya_clean_notifications_v2',
+  'drishya_clean_push_alerts_v2',
+  'drishya_clean_auth_v2',
+  'drishya_clean_bookings_v1',
+  'drishya_clean_studio_config_v1',
 ];
 
-const INITIAL_FAQS: FAQItem[] = [
-  {
-    id: 'faq-1',
-    question: 'How does the Submit Creative Concept & Revenue Share model work?',
-    answer:
-      'Anyone can pitch a creative concept, script, or digital asset. If Harsha accepts your concept and produces a commercial piece, client work, or digital product from it, you receive an agreed contract share (15%–35% of net revenues). Every payment is tracked transparently in the studio records, and payouts are made directly via UPI or Bank Transfer.',
-    category: 'Creative Concepts',
-    order: 1,
-  },
-  {
-    id: 'faq-2',
-    question: 'What is the typical turnaround time for a project?',
-    answer:
-      'Turnaround depends on scope and technical requirements. Short-form edits and social creatives are typically completed in 24–48 hours, while complex multi-cam documentary edits or commercial color grading are delivered within 4–7 business days.',
-    category: 'Timeline',
-    order: 2,
-  },
-  {
-    id: 'faq-3',
-    question: 'How do I share raw footage and large files?',
-    answer:
-      'We accept footage via Google Drive, Dropbox, WeTransfer, or Frame.io. For creators shooting in log formats (Sony S-Log3, Canon C-Log, Apple ProRes Log, DJI D-Log), our pipeline is fully calibrated for color management and Rec.709 conversion.',
-    category: 'Workflow',
-    order: 3,
-  },
-  {
-    id: 'faq-4',
-    question: 'How many revision rounds are included?',
-    answer:
-      'Every project includes 2 complimentary revision cycles so we can dial in the pacing, music, cuts, and typography to your exact satisfaction.',
-    category: 'Revisions',
-    order: 4,
-  },
-  {
-    id: 'faq-5',
-    question: 'Do you use AI in your work?',
-    answer:
-      'We use modern technical tools for audio cleanup, noise reduction, and roto-scoping, while all final creative storytelling, color timing, pacing, and emotional nuance are handcrafted by Harsha.',
-    category: 'Craft',
-    order: 5,
-  },
-];
+function createEntityId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function logFirestoreDiagnostic(error: unknown, operationType: OperationType, path: string | null) {
+  const info = {
+    error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
+    authInfo: {
+      userId: auth.currentUser?.uid || null,
+      email: auth.currentUser?.email || null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+    },
+  };
+  console.error('Firestore Error:', JSON.stringify(info));
+}
 
 interface StudioContextType {
-  // Settings
   settings: StudioSettings;
+  privateConfig: StudioPrivateConfig;
   updateSettings: (newSettings: Partial<StudioSettings>) => void;
+  savePrivateConfig: (updates: Partial<Omit<StudioPrivateConfig, 'id'>>) => Promise<void>;
 
-  // Real-time Delivery Stats (Calculated strictly from real data)
   deliveryStats: LiveDeliveryStats;
-
-  // Current Logged-in User & Role Switcher
   currentUser: UserAccount;
-  setCurrentUserRole: (role: 'owner' | 'admin' | 'team') => void;
-  teamMembers: TeamMember[];
-  addTeamMember: (member: Omit<TeamMember, 'id' | 'createdAt'>) => void;
-  deleteTeamMember: (id: string) => void;
 
-  // Projects (Zero seed data)
+  // Owner CRM, Services, Slots, Payments, Media & Audit Collections
+  adminUsers: AdminUserRecord[];
+  customers: CustomerProfile[];
+  services: StudioServiceRecord[];
+  availableSlots: AvailableSlotRecord[];
+  slotReservations: SlotReservationRecord[];
+  paymentRecords: PaymentRecord[];
+  paymentVerifications: PaymentVerificationRecord[];
+  portfolioMedia: PortfolioMediaRecord[];
+  statusHistory: StatusHistoryRecord[];
+
+  // Admin management actions
+  saveAdminUser: (record: {
+    id: string;
+    email: string;
+    displayName: string;
+    role: 'owner' | 'admin';
+    active: boolean;
+  }) => Promise<void>;
+  deleteAdminUser: (id: string) => Promise<void>;
+  updateCustomerNotes: (customerId: string, notes: string) => Promise<void>;
+
+  // Projects (Firestore persisted, owner-only)
   projects: Project[];
-  addProject: (p: Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'progressPercent'>) => Project;
-  updateProject: (id: string, updates: Partial<Project>) => void;
-  deleteProject: (id: string) => void;
-  toggleProjectTask: (projectId: string, taskId: string) => void;
-  addProjectTask: (projectId: string, label: string) => void;
-  deleteProjectTask: (projectId: string, taskId: string) => void;
-  assignProjectMember: (projectId: string, memberId: string) => void;
+  addProject: (p: Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'progressPercent'>) => Promise<Project>;
+  updateProject: (id: string, updates: Partial<Project>) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
+  toggleProjectTask: (projectId: string, taskId: string) => Promise<void>;
+  addProjectTask: (projectId: string, label: string) => Promise<void>;
+  deleteProjectTask: (projectId: string, taskId: string) => Promise<void>;
 
-  // Inquiries (Zero seed data, no budget field)
+  // Inquiries (Public create -> Firestore; Owner read/update/delete)
   inquiries: Inquiry[];
-  submitInquiry: (data: Omit<Inquiry, 'id' | 'status' | 'createdAt'>) => { success: boolean; inquiry: Inquiry };
-  updateInquiryStatus: (id: string, status: Inquiry['status']) => void;
-  convertInquiryToProject: (inquiryId: string) => Project | null;
-  deleteInquiry: (id: string) => void;
+  submitInquiry: (
+    data: Omit<Inquiry, 'id' | 'status' | 'createdAt'>
+  ) => Promise<{ success: boolean; inquiry?: Inquiry; error?: string }>;
+  updateInquiryStatus: (id: string, status: Inquiry['status']) => Promise<void>;
+  convertInquiryToProject: (inquiryId: string) => Promise<Project | null>;
+  deleteInquiry: (id: string) => Promise<void>;
 
-  // Ideas (Zero seed data)
+  // Creative Concepts (Legacy-compatible Firestore persisted)
   ideas: IdeaSubmission[];
-  submitIdea: (data: Omit<IdeaSubmission, 'id' | 'status' | 'sharePercent' | 'amountEarned' | 'amountOwed' | 'amountPaid' | 'createdAt'>) => { success: boolean; idea: IdeaSubmission };
-  updateIdeaStatus: (id: string, status: IdeaSubmission['status']) => void;
+  submitIdea: (
+    data: Omit<
+      IdeaSubmission,
+      'id' | 'status' | 'sharePercent' | 'amountEarned' | 'amountOwed' | 'amountPaid' | 'createdAt'
+    >
+  ) => Promise<{ success: boolean; idea?: IdeaSubmission; error?: string }>;
+  updateIdeaStatus: (id: string, status: IdeaSubmission['status']) => Promise<void>;
   updateIdeaFinancials: (
     id: string,
     amountEarned: number,
@@ -167,28 +200,34 @@ interface StudioContextType {
     amountPaid: number,
     payoutNotes?: string
   ) => void;
-  deleteIdea: (id: string) => void;
+  deleteIdea: (id: string) => Promise<void>;
 
   // Reviews System
   reviews: Review[];
-  submitReview: (projectId: string, clientName: string, rating: number, comment: string, service?: string) => { success: boolean; review: Review };
-  approveReview: (id: string) => void;
-  deleteReview: (id: string) => void;
+  submitReview: (
+    projectId: string,
+    clientName: string,
+    rating: number,
+    comment: string,
+    service?: string
+  ) => Promise<{ success: boolean; review?: Review; error?: string }>;
+  approveReview: (id: string) => Promise<void>;
+  deleteReview: (id: string) => Promise<void>;
 
-  // Portfolio (Zero seed data)
+  // Portfolio & Tracked Media Assets
   portfolio: PortfolioItem[];
-  addPortfolioItem: (item: Omit<PortfolioItem, 'id'>) => Promise<PortfolioItem>;
+  addPortfolioItem: (
+    item: Omit<PortfolioItem, 'id'>,
+    uploadedMedia?: { kind: PortfolioMediaRecord['kind']; storagePath: string; downloadUrl: string; mimeType: string; sizeBytes: number }
+  ) => Promise<PortfolioItem>;
   updatePortfolioItem: (id: string, updates: Partial<PortfolioItem>) => Promise<void>;
   deletePortfolioItem: (id: string) => Promise<void>;
   movePortfolioItem: (id: string, direction: 'up' | 'down') => Promise<void>;
 
-  // FAQs (Stored once, reused across site and app)
+  // FAQs (UI read-only helpers kept minimal)
   faqs: FAQItem[];
-  addFaq: (f: Omit<FAQItem, 'id'>) => void;
-  updateFaq: (id: string, updates: Partial<FAQItem>) => void;
-  deleteFaq: (id: string) => void;
 
-  // Bookings & Public Studio Config (50% advance & manual verification)
+  // Bookings, Atomic Slot Locking & 50% Advance Payment Verification
   bookings: Booking[];
   studioConfig: StudioPublicConfig;
   submitBooking: (data: {
@@ -206,242 +245,97 @@ interface StudioContextType {
     totalPriceInr: number | null;
     paymentReference?: string;
   }) => Promise<{ success: boolean; booking?: Booking; error?: string }>;
+  submitBookingPaymentReference: (data: {
+    bookingId: string;
+    bookingRef: string;
+    paymentRecordId?: string;
+    submittedUtr: string;
+  }) => Promise<{ success: boolean; verification?: PaymentVerificationRecord; error?: string }>;
   updateBooking: (
     id: string,
-    updates: Partial<Pick<Booking, 'bookingStatus' | 'paymentStatus' | 'paymentReference' | 'totalPriceInr'>>
+    updates: Partial<Pick<Booking, 'bookingStatus' | 'paymentStatus' | 'paymentReference' | 'totalPriceInr' | 'adminNotes'>>
   ) => Promise<void>;
+  verifyPaymentSubmission: (params: {
+    verificationId: string;
+    bookingId: string;
+    decision: 'Verified' | 'Rejected';
+    notes?: string;
+  }) => Promise<void>;
   deleteBooking: (id: string) => Promise<void>;
   saveStudioConfig: (updates: Partial<Omit<StudioPublicConfig, 'id'>>) => Promise<void>;
 
-  // Push Notifications & Alerts (Android & Web)
+  // In-session Notifications (Owner only)
   notifications: StudioNotification[];
   pushAlerts: PushNotificationPayload[];
   markNotificationRead: (id: string) => void;
   clearNotifications: () => void;
   clearPushAlerts: () => void;
 
-  // Admin Auth
+  // Zero-Trust Firebase Auth
   isAuthReady: boolean;
   firebaseOwnerVerified: boolean;
   authError: string | null;
+  dbError: string | null;
   isAdminLoggedIn: boolean;
-  loginAdmin: (email: string, pass: string, pin?: string) => { success: boolean; error?: string };
   loginWithGoogle: () => Promise<{ success: boolean; error?: string }>;
-  logoutAdmin: () => void;
-  resetAllDataToDefault: () => void;
+  logoutAdmin: () => Promise<void>;
 
-  // Review Modal Trigger (from URL query ?review=...)
   activeReviewProjectId: string | null;
   setActiveReviewProjectId: (id: string | null) => void;
 }
 
 const StudioContext = createContext<StudioContextType | undefined>(undefined);
 
-const STORAGE_KEYS = {
-  SETTINGS: 'drishya_clean_settings_v2',
-  PROJECTS: 'drishya_clean_projects_v2',
-  INQUIRIES: 'drishya_clean_inquiries_v2',
-  IDEAS: 'drishya_clean_ideas_v2',
-  PORTFOLIO: 'drishya_clean_portfolio_v2',
-  REVIEWS: 'drishya_clean_reviews_v2',
-  TEAM: 'drishya_clean_team_v2',
-  CURRENT_USER: 'drishya_clean_user_v2',
-  FAQS: 'drishya_clean_faqs_v2',
-  NOTIFICATIONS: 'drishya_clean_notifications_v2',
-  PUSH_ALERTS: 'drishya_clean_push_alerts_v2',
-  AUTH: 'drishya_clean_auth_v2',
-  BOOKINGS: 'drishya_clean_bookings_v1',
-  STUDIO_CONFIG: 'drishya_clean_studio_config_v1',
-};
-
-const EMPTY_STUDIO_CONFIG: StudioPublicConfig = {
-  id: 'public',
-  whatsappNumber: '',
-  upiId: '',
-  paymentQrDataUrl: '',
-  paymentInstructions: '',
-  availableSlots: [],
-  serviceRates: [],
-  updatedAt: '',
-};
-
 export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // BroadcastChannel for cross-tab / real-time synchronization
-  const [syncChannel, setSyncChannel] = useState<BroadcastChannel | null>(null);
-
-  useEffect(() => {
-    try {
-      const channel = new BroadcastChannel('drishya_realtime_sync');
-      channel.onmessage = (event) => {
-        if (event.data?.type === 'SYNC_DATA') {
-          // Trigger local reload of state from updated localStorage
-          loadStateFromStorage();
-        }
-      };
-      setSyncChannel(channel);
-      return () => channel.close();
-    } catch {
-      return undefined;
-    }
-  }, []);
-
-  const broadcastSync = () => {
-    if (syncChannel) {
-      try {
-        syncChannel.postMessage({ type: 'SYNC_DATA', timestamp: Date.now() });
-      } catch {}
-    }
-  };
-
-  // State initialization: STRICT REAL DATA (0 seed projects, 0 seed portfolio, 0 seed inquiries, 0 seed ideas, 0 seed reviews)
-  const [settings, setSettings] = useState<StudioSettings>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      return saved ? JSON.parse(saved) : INITIAL_SETTINGS;
-    } catch {
-      return INITIAL_SETTINGS;
-    }
+  const [settings, setSettings] = useState<StudioSettings>(DEFAULT_SETTINGS);
+  const [privateConfig, setPrivateConfig] = useState<StudioPrivateConfig>(EMPTY_PRIVATE_CONFIG);
+  const [currentUser, setCurrentUser] = useState<UserAccount>({
+    id: '',
+    name: 'Guest',
+    email: '',
+    role: 'team',
   });
 
-  const [currentUser, setCurrentUser] = useState<UserAccount>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
-      return saved ? JSON.parse(saved) : { id: 'user-harsha-owner', name: 'Harsha', email: 'unknowneditor910@gmail.com', role: 'owner' };
-    } catch {
-      return { id: 'user-harsha-owner', name: 'Harsha', email: 'unknowneditor910@gmail.com', role: 'owner' };
-    }
-  });
+  // Public collections (real-time synced from Firestore)
+  const [portfolio, setPortfolio] = useState<PortfolioItem[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [services, setServices] = useState<StudioServiceRecord[]>([]);
+  const [availableSlots, setAvailableSlots] = useState<AvailableSlotRecord[]>([]);
+  const [slotReservations, setSlotReservations] = useState<SlotReservationRecord[]>([]);
+  const [studioConfig, setStudioConfig] = useState<StudioPublicConfig>(EMPTY_STUDIO_CONFIG);
 
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.TEAM);
-      return saved ? JSON.parse(saved) : INITIAL_TEAM;
-    } catch {
-      return INITIAL_TEAM;
-    }
-  });
+  // Owner-only private collections (empty unless verified owner is authenticated)
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [customers, setCustomers] = useState<CustomerProfile[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [paymentRecords, setPaymentRecords] = useState<PaymentRecord[]>([]);
+  const [paymentVerifications, setPaymentVerifications] = useState<PaymentVerificationRecord[]>([]);
+  const [portfolioMedia, setPortfolioMedia] = useState<PortfolioMediaRecord[]>([]);
+  const [statusHistory, setStatusHistory] = useState<StatusHistoryRecord[]>([]);
+  const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const [ideas, setIdeas] = useState<IdeaSubmission[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
 
-  const [projects, setProjects] = useState<Project[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PROJECTS);
-      return saved ? JSON.parse(saved) : []; // Real data only: NO sample projects
-    } catch {
-      return [];
-    }
-  });
-
-  const [inquiries, setInquiries] = useState<Inquiry[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.INQUIRIES);
-      return saved ? JSON.parse(saved) : []; // Real data only
-    } catch {
-      return [];
-    }
-  });
-
-  const [ideas, setIdeas] = useState<IdeaSubmission[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.IDEAS);
-      return saved ? JSON.parse(saved) : []; // Real data only
-    } catch {
-      return [];
-    }
-  });
-
-  const [portfolio, setPortfolio] = useState<PortfolioItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PORTFOLIO);
-      return saved ? JSON.parse(saved) : []; // Real data only: empty until added by admin
-    } catch {
-      return [];
-    }
-  });
-
-  const [reviews, setReviews] = useState<Review[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.REVIEWS);
-      return saved ? JSON.parse(saved) : []; // Real data only
-    } catch {
-      return [];
-    }
-  });
-
-  const [faqs, setFaqs] = useState<FAQItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.FAQS);
-      return saved ? JSON.parse(saved) : INITIAL_FAQS;
-    } catch {
-      return INITIAL_FAQS;
-    }
-  });
-
-  const [notifications, setNotifications] = useState<StudioNotification[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [pushAlerts, setPushAlerts] = useState<PushNotificationPayload[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.PUSH_ALERTS);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [notifications, setNotifications] = useState<StudioNotification[]>([]);
+  const [pushAlerts, setPushAlerts] = useState<PushNotificationPayload[]>([]);
+  const [faqs] = useState<FAQItem[]>([]);
 
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
   const [firebaseOwnerVerified, setFirebaseOwnerVerified] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS.AUTH) === 'true';
-    } catch {
-      return false;
-    }
-  });
-
+  const [dbError, setDbError] = useState<string | null>(null);
   const [activeReviewProjectId, setActiveReviewProjectId] = useState<string | null>(null);
 
-  const [bookings, setBookings] = useState<Booking[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.BOOKINGS);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [studioConfig, setStudioConfig] = useState<StudioPublicConfig>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.STUDIO_CONFIG);
-      return saved ? { ...EMPTY_STUDIO_CONFIG, ...JSON.parse(saved) } : EMPTY_STUDIO_CONFIG;
-    } catch {
-      return EMPTY_STUDIO_CONFIG;
-    }
-  });
-
-  // Function to reload storage when updated across tabs
-  const loadStateFromStorage = () => {
-    try {
-      const p = localStorage.getItem(STORAGE_KEYS.PROJECTS);
-      if (p) setProjects(JSON.parse(p));
-      const inq = localStorage.getItem(STORAGE_KEYS.INQUIRIES);
-      if (inq) setInquiries(JSON.parse(inq));
-      const id = localStorage.getItem(STORAGE_KEYS.IDEAS);
-      if (id) setIdeas(JSON.parse(id));
-      const rev = localStorage.getItem(STORAGE_KEYS.REVIEWS);
-      if (rev) setReviews(JSON.parse(rev));
-      const port = localStorage.getItem(STORAGE_KEYS.PORTFOLIO);
-      if (port) setPortfolio(JSON.parse(port));
-    } catch {}
-  };
-
-  // Check URL for review token on mount (e.g. ?review=<projectId>)
+  // Clear any legacy localStorage persistence keys so browser storage never acts as a primary DB or auth store
   useEffect(() => {
+    try {
+      for (const key of LEGACY_LOCAL_STORAGE_KEYS) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
+
     const params = new URLSearchParams(window.location.search);
     const reviewId = params.get('review');
     if (reviewId) {
@@ -449,184 +343,346 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
-  // Listen to Firebase Auth state changes
+  const clearOwnerState = () => {
+    setAdminUsers([]);
+    setCustomers([]);
+    setBookings([]);
+    setPaymentRecords([]);
+    setPaymentVerifications([]);
+    setPortfolioMedia([]);
+    setStatusHistory([]);
+    setInquiries([]);
+    setIdeas([]);
+    setProjects([]);
+    setPrivateConfig(EMPTY_PRIVATE_CONFIG);
+    setSettings(DEFAULT_SETTINGS);
+    setNotifications([]);
+    setPushAlerts([]);
+  };
+
+  // Real Firebase Auth listener — verified studio owner or active /admins/{uid} record only
   useEffect(() => {
-    try {
-      const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-        if (firebaseUser) {
-          const email = firebaseUser.email || '';
-          const isHarsha = isStudioOwnerEmail(email) && firebaseUser.emailVerified;
-          setCurrentUser({
-            id: firebaseUser.uid,
-            name: firebaseUser.displayName || (isHarsha ? 'Harsha (Owner)' : 'Visitor'),
-            email,
-            role: isHarsha ? 'owner' : 'team',
-          });
-          setFirebaseOwnerVerified(isHarsha);
-          setIsAdminLoggedIn(isHarsha);
-          setAuthError(
-            isHarsha
-              ? null
-              : `Signed in as ${email || 'unknown account'}. Owner permissions require Harsha's verified studio Google account.`
-          );
-        } else {
-          setFirebaseOwnerVerified(false);
-          setIsAdminLoggedIn(false);
-          setAuthError(null);
-        }
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!active) return;
+      if (!firebaseUser) {
+        setCurrentUser({ id: '', name: 'Guest', email: '', role: 'team' });
+        setFirebaseOwnerVerified(false);
+        setAuthError(null);
+        clearOwnerState();
         setIsAuthReady(true);
-      });
-      return () => unsubscribe();
-    } catch (err) {
-      console.warn('Firebase Auth state listener error:', err);
+        return;
+      }
+
+      const email = firebaseUser.email || '';
+      const isVerifiedEmail = Boolean(firebaseUser.emailVerified);
+      const isBootstrapped = isVerifiedEmail && isStudioOwnerEmail(email);
+
+      let hasAdminAccess = isBootstrapped;
+      let resolvedRole: 'owner' | 'admin' = 'owner';
+
+      if (!hasAdminAccess && isVerifiedEmail) {
+        try {
+          const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
+          if (adminSnap.exists()) {
+            const adminData = adminSnap.data();
+            if (adminData.active === true && (adminData.role === 'owner' || adminData.role === 'admin')) {
+              hasAdminAccess = true;
+              resolvedRole = adminData.role;
+            }
+          }
+        } catch (err) {
+          console.warn('Admin lookup skipped:', err);
+        }
+      }
+
+      if (!active) return;
+
+      if (hasAdminAccess) {
+        setCurrentUser({
+          id: firebaseUser.uid,
+          name: firebaseUser.displayName || 'Harsha (Owner)',
+          email,
+          role: resolvedRole,
+        });
+        setFirebaseOwnerVerified(true);
+        setAuthError(null);
+
+        if (isBootstrapped) {
+          const now = new Date().toISOString();
+          try {
+            const existingSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
+            if (!existingSnap.exists()) {
+              await setDoc(doc(db, 'admins', firebaseUser.uid), {
+                id: firebaseUser.uid,
+                email,
+                displayName: firebaseUser.displayName || 'Harsha (Owner)',
+                role: 'owner',
+                active: true,
+                createdAt: now,
+                updatedAt: now,
+              });
+            } else {
+              await updateDoc(doc(db, 'admins', firebaseUser.uid), {
+                email,
+                displayName: firebaseUser.displayName || existingSnap.data().displayName || 'Harsha (Owner)',
+                role: 'owner',
+                active: true,
+                updatedAt: now,
+              });
+            }
+          } catch (err) {
+            console.warn('Admin profile sync warning:', err);
+          }
+        }
+      } else {
+        setCurrentUser({
+          id: firebaseUser.uid,
+          name: firebaseUser.displayName || 'Visitor',
+          email,
+          role: 'team',
+        });
+        setFirebaseOwnerVerified(false);
+        clearOwnerState();
+        setAuthError(
+          `Signed in as ${email || 'unverified account'}. Owner permissions require Harsha's verified Google account.`
+        );
+      }
+
       setIsAuthReady(true);
-      return undefined;
-    }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
-  // Listen for reviews from Firestore in real time (all for verified owner; approved-only for public)
+  // Public real-time listeners (strictly non-PII, active/visible filtered & bounded)
   useEffect(() => {
     if (!isAuthReady) return undefined;
-    try {
-      const reviewsRef = collection(db, 'reviews');
-      const q = firebaseOwnerVerified
-        ? reviewsRef
-        : query(reviewsRef, where('isApproved', '==', true));
-      const unsubscribe = onSnapshot(
-        q,
-        (snapshot) => {
-          const firestoreReviews: Review[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            firestoreReviews.push({
-              id: docSnap.id,
-              projectId: data.projectId || '',
-              projectTitle: data.projectTitle || 'Creative Project',
-              clientName: data.clientName || 'Anonymous',
-              rating: Number(data.rating) || 5,
-              comment: data.comment || '',
-              service: data.service || 'video_editing',
-              isApproved: Boolean(data.isApproved),
-              createdAt: data.createdAt || new Date().toISOString(),
-            });
-          });
 
-          setReviews((prev) => {
-            if (firebaseOwnerVerified) {
-              return firestoreReviews.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-            }
-            const pendingOnly = prev.filter((r) => !r.isApproved);
-            const combined = [...firestoreReviews, ...pendingOnly];
-            const seen = new Set<string>();
-            return combined.filter((r) => {
-              if (seen.has(r.id)) return false;
-              seen.add(r.id);
-              return true;
+    const unsubs: (() => void)[] = [];
+
+    // 1. Studio Public Config
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'studio_config', 'public'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const d = docSnap.data();
+            setStudioConfig({
+              id: 'public',
+              whatsappNumber: String(d.whatsappNumber || ''),
+              upiId: String(d.upiId || ''),
+              paymentQrDataUrl: String(d.paymentQrDataUrl || ''),
+              paymentQrStoragePath: d.paymentQrStoragePath ? String(d.paymentQrStoragePath) : '',
+              paymentInstructions: String(d.paymentInstructions || ''),
+              availableSlots: Array.isArray(d.availableSlots)
+                ? d.availableSlots.map((s) => String(s)).slice(0, 24)
+                : [],
+              serviceRates: Array.isArray(d.serviceRates) ? d.serviceRates : [],
+              updatedAt: String(d.updatedAt || ''),
             });
-          });
+          } else {
+            setStudioConfig(EMPTY_STUDIO_CONFIG);
+          }
         },
         (error) => {
-          handleFirestoreError(error, OperationType.GET, 'reviews');
+          logFirestoreDiagnostic(error, OperationType.GET, 'studio_config/public');
+          setDbError('Could not load studio booking configuration.');
         }
-      );
+      )
+    );
 
-      return () => unsubscribe();
-    } catch (err) {
-      console.warn('Review listener error:', err);
-      return undefined;
-    }
-  }, [isAuthReady, firebaseOwnerVerified]);
+    // 2. Portfolio (Public: visible only; Owner: full catalog)
+    const portfolioQuery = firebaseOwnerVerified
+      ? query(collection(db, 'portfolio'), limit(100))
+      : query(collection(db, 'portfolio'), where('isVisible', '==', true), limit(50));
 
-  // Listen for portfolio projects from Firestore in real time
-  useEffect(() => {
-    if (!isAuthReady) return undefined;
-    try {
-      const portfolioRef = collection(db, 'portfolio');
-      const q = firebaseOwnerVerified
-        ? portfolioRef
-        : query(portfolioRef, where('isVisible', '==', true));
-
-      const unsubscribe = onSnapshot(
-        q,
+    unsubs.push(
+      onSnapshot(
+        portfolioQuery,
         (snapshot) => {
           const items: PortfolioItem[] = [];
           snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
+            const d = docSnap.data();
             items.push({
               id: docSnap.id,
-              type: (data.type as PortfolioItem['type']) || 'video',
-              title: String(data.title || ''),
-              category: (data.category as PortfolioItem['category']) || 'videos',
-              tagline: String(data.tagline || ''),
-              mediaUrl: String(data.mediaUrl || ''),
-              thumbnailUrl: String(data.thumbnailUrl || ''),
-              beforeUrl: data.beforeUrl ? String(data.beforeUrl) : undefined,
-              afterUrl: data.afterUrl ? String(data.afterUrl) : undefined,
-              instagramUrl: data.instagramUrl ? String(data.instagramUrl) : undefined,
-              mediaSourceType: data.mediaSourceType as PortfolioItem['mediaSourceType'],
-              aspectRatio: data.aspectRatio as PortfolioItem['aspectRatio'],
-              duration: data.duration ? String(data.duration) : undefined,
-              order: typeof data.order === 'number' ? data.order : 0,
-              isVisible: Boolean(data.isVisible),
-              createdAt: data.createdAt ? String(data.createdAt) : undefined,
-              updatedAt: data.updatedAt ? String(data.updatedAt) : undefined,
+              type: (d.type as PortfolioItem['type']) || 'video',
+              title: String(d.title || ''),
+              category: (d.category as PortfolioItem['category']) || 'videos',
+              tagline: String(d.tagline || ''),
+              mediaUrl: String(d.mediaUrl || ''),
+              thumbnailUrl: String(d.thumbnailUrl || ''),
+              beforeUrl: d.beforeUrl ? String(d.beforeUrl) : undefined,
+              afterUrl: d.afterUrl ? String(d.afterUrl) : undefined,
+              instagramUrl: d.instagramUrl ? String(d.instagramUrl) : undefined,
+              mediaSourceType: d.mediaSourceType as PortfolioItem['mediaSourceType'],
+              aspectRatio: d.aspectRatio as PortfolioItem['aspectRatio'],
+              duration: d.duration ? String(d.duration) : undefined,
+              order: typeof d.order === 'number' ? d.order : 0,
+              isVisible: Boolean(d.isVisible),
+              createdAt: d.createdAt ? String(d.createdAt) : undefined,
+              updatedAt: d.updatedAt ? String(d.updatedAt) : undefined,
             });
           });
           items.sort((a, b) => a.order - b.order || (b.createdAt || '').localeCompare(a.createdAt || ''));
           setPortfolio(items);
         },
         (error) => {
-          handleFirestoreError(error, OperationType.GET, 'portfolio');
+          logFirestoreDiagnostic(error, OperationType.LIST, 'portfolio');
+          setDbError('Could not sync portfolio items.');
         }
-      );
+      )
+    );
 
-      return () => unsubscribe();
-    } catch (err) {
-      console.warn('Portfolio listener error:', err);
-      return undefined;
-    }
-  }, [isAuthReady, firebaseOwnerVerified]);
+    // 3. Reviews (Public: approved only; Owner: all)
+    const reviewsQuery = firebaseOwnerVerified
+      ? query(collection(db, 'reviews'), limit(100))
+      : query(collection(db, 'reviews'), where('isApproved', '==', true), limit(50));
 
-  // Listen for public studio config (/studio_config/public) in real time
-  useEffect(() => {
-    if (!isAuthReady) return undefined;
-    try {
-      const unsubscribe = onSnapshot(
-        doc(db, 'studio_config', 'public'),
-        (docSnap) => {
-          if (docSnap.exists()) {
-            const data = docSnap.data();
-            setStudioConfig({
-              id: 'public',
-              whatsappNumber: String(data.whatsappNumber || ''),
-              upiId: String(data.upiId || ''),
-              paymentQrDataUrl: String(data.paymentQrDataUrl || ''),
-              paymentInstructions: String(data.paymentInstructions || ''),
-              availableSlots: Array.isArray(data.availableSlots)
-                ? data.availableSlots.map((s) => String(s)).slice(0, 24)
-                : [],
-              serviceRates: Array.isArray(data.serviceRates) ? data.serviceRates : [],
-              updatedAt: String(data.updatedAt || ''),
+    unsubs.push(
+      onSnapshot(
+        reviewsQuery,
+        (snapshot) => {
+          const list: Review[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              projectId: String(d.projectId || ''),
+              projectTitle: String(d.projectTitle || 'Creative Project'),
+              clientName: String(d.clientName || 'Client'),
+              rating: Number(d.rating) || 5,
+              comment: String(d.comment || ''),
+              service: String(d.service || 'video_editing'),
+              isApproved: Boolean(d.isApproved),
+              createdAt: String(d.createdAt || ''),
             });
-          }
+          });
+          list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setReviews(list);
         },
         (error) => {
-          console.warn('Studio config read warning:', error);
+          logFirestoreDiagnostic(error, OperationType.LIST, 'reviews');
         }
-      );
-      return () => unsubscribe();
-    } catch (err) {
-      console.warn('Studio config listener error:', err);
-      return undefined;
-    }
-  }, [isAuthReady]);
+      )
+    );
 
-  // Listen for bookings from Firestore (Owner Verified Only — protects client PII)
+    // 4. Services (Public: active only; Owner: all)
+    const servicesQuery = firebaseOwnerVerified
+      ? query(collection(db, 'services'), limit(100))
+      : query(collection(db, 'services'), where('isActive', '==', true), limit(50));
+
+    unsubs.push(
+      onSnapshot(
+        servicesQuery,
+        (snapshot) => {
+          const list: StudioServiceRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              title: String(d.title || ''),
+              category: (d.category as StudioServiceRecord['category']) || 'general',
+              appName: d.appName ? String(d.appName) : undefined,
+              description: d.description ? String(d.description) : undefined,
+              priceInr: typeof d.priceInr === 'number' ? d.priceInr : null,
+              advancePercent: typeof d.advancePercent === 'number' ? d.advancePercent : 50,
+              turnaround: d.turnaround ? String(d.turnaround) : undefined,
+              isActive: Boolean(d.isActive),
+              order: typeof d.order === 'number' ? d.order : 0,
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          list.sort((a, b) => a.order - b.order);
+          setServices(list);
+        },
+        (error) => {
+          logFirestoreDiagnostic(error, OperationType.LIST, 'services');
+        }
+      )
+    );
+
+    // 5. Available Slots
+    const slotsQuery = firebaseOwnerVerified
+      ? query(collection(db, 'available_slots'), limit(50))
+      : query(collection(db, 'available_slots'), where('isActive', '==', true), limit(30));
+
+    unsubs.push(
+      onSnapshot(
+        slotsQuery,
+        (snapshot) => {
+          const list: AvailableSlotRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              label: String(d.label || ''),
+              dayWindow: d.dayWindow ? String(d.dayWindow) : undefined,
+              isActive: Boolean(d.isActive),
+              order: typeof d.order === 'number' ? d.order : 0,
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          list.sort((a, b) => a.order - b.order);
+          setAvailableSlots(list);
+        },
+        (error) => {
+          logFirestoreDiagnostic(error, OperationType.LIST, 'available_slots');
+        }
+      )
+    );
+
+    // 6. Zero-PII Slot Reservations (for live double-booking prevention)
+    const slotReservationsQuery = query(
+      collection(db, 'slot_reservations'),
+      where('status', 'in', ['RESERVED', 'CONFIRMED']),
+      limit(150)
+    );
+    unsubs.push(
+      onSnapshot(
+        slotReservationsQuery,
+        (snapshot) => {
+          const list: SlotReservationRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              preferredDate: String(d.preferredDate || ''),
+              slotKey: String(d.slotKey || ''),
+              preferredSlot: String(d.preferredSlot || ''),
+              status: d.status === 'CONFIRMED' ? 'CONFIRMED' : 'RESERVED',
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          setSlotReservations(list);
+        },
+        (error) => {
+          logFirestoreDiagnostic(error, OperationType.LIST, 'slot_reservations');
+        }
+      )
+    );
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [isAuthReady, firebaseOwnerVerified]);
+
+  // Owner-only real-time listeners (PII, payment ledgers, inquiries, audit log, private config)
   useEffect(() => {
     if (!isAuthReady || !firebaseOwnerVerified) return undefined;
-    try {
-      const unsubscribe = onSnapshot(
-        collection(db, 'bookings'),
+
+    const unsubs: (() => void)[] = [];
+
+    // 1. Bookings
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'bookings'), limit(100)),
         (snapshot) => {
           const list: Booking[] = [];
           snapshot.forEach((docSnap) => {
@@ -634,6 +690,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             list.push({
               id: docSnap.id,
               bookingRef: String(d.bookingRef || docSnap.id),
+              customerId: d.customerId ? String(d.customerId) : undefined,
+              slotReservationId: d.slotReservationId ? String(d.slotReservationId) : undefined,
+              paymentRecordId: d.paymentRecordId ? String(d.paymentRecordId) : undefined,
               serviceId: String(d.serviceId || ''),
               serviceTitle: String(d.serviceTitle || ''),
               appName: d.appName ? String(d.appName) : undefined,
@@ -651,95 +710,329 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               paymentStatus: (d.paymentStatus as Booking['paymentStatus']) || 'Not Paid Yet',
               paymentReference: d.paymentReference ? String(d.paymentReference) : undefined,
               bookingStatus: (d.bookingStatus as Booking['bookingStatus']) || 'Pending Verification',
-              createdAt: String(d.createdAt || new Date().toISOString()),
-              updatedAt: String(d.updatedAt || d.createdAt || new Date().toISOString()),
+              canonicalStatus: d.canonicalStatus as Booking['canonicalStatus'],
+              verifiedAt: d.verifiedAt ? String(d.verifiedAt) : undefined,
+              verifiedBy: d.verifiedBy ? String(d.verifiedBy) : undefined,
+              adminNotes: d.adminNotes ? String(d.adminNotes) : undefined,
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || d.createdAt || ''),
             });
           });
           list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
           setBookings(list);
         },
         (error) => {
-          handleFirestoreError(error, OperationType.GET, 'bookings');
+          logFirestoreDiagnostic(error, OperationType.LIST, 'bookings');
+          setDbError('Could not load bookings.');
         }
-      );
-      return () => unsubscribe();
-    } catch (err) {
-      console.warn('Bookings listener error:', err);
-      return undefined;
-    }
+      )
+    );
+
+    // 2. Inquiries
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'inquiries'), limit(100)),
+        (snapshot) => {
+          const list: Inquiry[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              name: String(d.name || ''),
+              email: String(d.email || ''),
+              phone: d.phone ? String(d.phone) : undefined,
+              service: (d.service as Inquiry['service']) || 'general_query',
+              deadline: d.deadline ? String(d.deadline) : undefined,
+              details: String(d.details || ''),
+              referenceLink: d.referenceLink ? String(d.referenceLink) : undefined,
+              status: (d.status as Inquiry['status']) || 'New',
+              createdAt: String(d.createdAt || ''),
+            });
+          });
+          list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setInquiries(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'inquiries')
+      )
+    );
+
+    // 3. Customers
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'customers'), limit(100)),
+        (snapshot) => {
+          const list: CustomerProfile[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              name: String(d.name || ''),
+              email: String(d.email || ''),
+              phone: d.phone ? String(d.phone) : undefined,
+              instagramHandle: d.instagramHandle ? String(d.instagramHandle) : undefined,
+              lastBookingId: d.lastBookingId ? String(d.lastBookingId) : undefined,
+              lastBookingRef: d.lastBookingRef ? String(d.lastBookingRef) : undefined,
+              totalBookings: Number(d.totalBookings) || 1,
+              notes: d.notes ? String(d.notes) : undefined,
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          setCustomers(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'customers')
+      )
+    );
+
+    // 4. Payment Records
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'payment_records'), limit(100)),
+        (snapshot) => {
+          const list: PaymentRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              bookingId: String(d.bookingId || ''),
+              bookingRef: String(d.bookingRef || ''),
+              totalAmountInr: typeof d.totalAmountInr === 'number' ? d.totalAmountInr : null,
+              advanceAmountInr: typeof d.advanceAmountInr === 'number' ? d.advanceAmountInr : null,
+              remainingAmountInr: typeof d.remainingAmountInr === 'number' ? d.remainingAmountInr : null,
+              paidAmountInr: Number(d.paidAmountInr) || 0,
+              paymentStatus: (d.paymentStatus as PaymentRecord['paymentStatus']) || 'Not Paid Yet',
+              paymentMethod: (d.paymentMethod as PaymentRecord['paymentMethod']) || 'Pending',
+              paymentReference: d.paymentReference ? String(d.paymentReference) : undefined,
+              submittedAt: d.submittedAt ? String(d.submittedAt) : undefined,
+              verifiedAt: d.verifiedAt ? String(d.verifiedAt) : undefined,
+              verifiedBy: d.verifiedBy ? String(d.verifiedBy) : undefined,
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+          setPaymentRecords(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'payment_records')
+      )
+    );
+
+    // 5. Payment Verifications
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'payment_verifications'), limit(100)),
+        (snapshot) => {
+          const list: PaymentVerificationRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              bookingId: String(d.bookingId || ''),
+              bookingRef: String(d.bookingRef || ''),
+              paymentRecordId: d.paymentRecordId ? String(d.paymentRecordId) : undefined,
+              submittedUtr: String(d.submittedUtr || ''),
+              verificationStatus:
+                (d.verificationStatus as PaymentVerificationRecord['verificationStatus']) || 'Pending',
+              verifiedBy: String(d.verifiedBy || ''),
+              notes: d.notes ? String(d.notes) : undefined,
+              submittedAt: String(d.submittedAt || ''),
+              verifiedAt: String(d.verifiedAt || ''),
+              createdAt: String(d.createdAt || ''),
+            });
+          });
+          list.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+          setPaymentVerifications(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'payment_verifications')
+      )
+    );
+
+    // 6. Portfolio Media
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'portfolio_media'), limit(100)),
+        (snapshot) => {
+          const list: PortfolioMediaRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              portfolioId: d.portfolioId ? String(d.portfolioId) : undefined,
+              kind: (d.kind as PortfolioMediaRecord['kind']) || 'video',
+              storagePath: String(d.storagePath || ''),
+              downloadUrl: String(d.downloadUrl || ''),
+              mimeType: String(d.mimeType || ''),
+              sizeBytes: Number(d.sizeBytes) || 0,
+              isPublic: Boolean(d.isPublic),
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setPortfolioMedia(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'portfolio_media')
+      )
+    );
+
+    // 7. Status History
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'status_history'), limit(150)),
+        (snapshot) => {
+          const list: StatusHistoryRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              entityType: (d.entityType as StatusHistoryRecord['entityType']) || 'booking',
+              entityId: String(d.entityId || ''),
+              entityRef: d.entityRef ? String(d.entityRef) : undefined,
+              previousStatus: String(d.previousStatus || ''),
+              newStatus: String(d.newStatus || ''),
+              changedBy: String(d.changedBy || ''),
+              note: d.note ? String(d.note) : undefined,
+              createdAt: String(d.createdAt || ''),
+            });
+          });
+          list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setStatusHistory(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'status_history')
+      )
+    );
+
+    // 8. Admin Users
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'admins'), limit(50)),
+        (snapshot) => {
+          const list: AdminUserRecord[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              email: String(d.email || ''),
+              displayName: String(d.displayName || ''),
+              role: d.role === 'owner' ? 'owner' : 'admin',
+              active: Boolean(d.active),
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.updatedAt || ''),
+            });
+          });
+          setAdminUsers(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'admins')
+      )
+    );
+
+    // 9. Creative Concepts
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'creative_concepts'), limit(100)),
+        (snapshot) => {
+          const list: IdeaSubmission[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              name: String(d.name || ''),
+              contact: String(d.contact || ''),
+              title: String(d.title || ''),
+              description: String(d.description || ''),
+              category: String(d.category || 'Creative Concept'),
+              fileUrl: d.fileUrl ? String(d.fileUrl) : undefined,
+              consent: Boolean(d.consent),
+              status: (d.status as IdeaSubmission['status']) || 'New',
+              sharePercent: 20,
+              amountEarned: 0,
+              amountOwed: 0,
+              amountPaid: 0,
+              createdAt: String(d.createdAt || ''),
+            });
+          });
+          list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setIdeas(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'creative_concepts')
+      )
+    );
+
+    // 10. Projects
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'projects'), limit(100)),
+        (snapshot) => {
+          const list: Project[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              clientName: String(d.clientName || ''),
+              clientContact: String(d.clientContact || ''),
+              service: (d.service as Project['service']) || 'video_editing',
+              title: String(d.title || ''),
+              description: String(d.description || ''),
+              startDate: String(d.startDate || ''),
+              deadline: String(d.deadline || ''),
+              deliveredDate: d.deliveredDate ? String(d.deliveredDate) : null,
+              price: 0,
+              paymentStatus: 'Unpaid',
+              status: (d.status as Project['status']) || 'Pending',
+              progressPercent: Number(d.progressPercent) || 0,
+              tasks: [],
+              assigneeIds: [],
+              createdAt: String(d.createdAt || ''),
+              updatedAt: String(d.createdAt || ''),
+            });
+          });
+          list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          setProjects(list);
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.LIST, 'projects')
+      )
+    );
+
+    // 11. Private Studio Config
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'studio_config', 'private'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            const d = docSnap.data();
+            const contactEmail = String(d.contactEmail || DEFAULT_SETTINGS.contactEmail);
+            const instagramHandle = String(d.instagramHandle || DEFAULT_SETTINGS.instagramHandle);
+            const autoReplyTemplate = String(d.autoReplyTemplate || DEFAULT_SETTINGS.autoReplyTemplate);
+            setPrivateConfig({
+              id: 'private',
+              contactEmail,
+              instagramHandle,
+              autoReplyTemplate,
+              updatedAt: String(d.updatedAt || ''),
+            });
+            setSettings((prev) => ({
+              ...prev,
+              contactEmail,
+              instagramHandle,
+              autoReplyTemplate,
+            }));
+          }
+        },
+        (error) => logFirestoreDiagnostic(error, OperationType.GET, 'studio_config/private')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
   }, [isAuthReady, firebaseOwnerVerified]);
 
-  // Save to localStorage and broadcast sync
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
-    broadcastSync();
-  }, [settings]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(projects));
-    broadcastSync();
-  }, [projects]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.INQUIRIES, JSON.stringify(inquiries));
-    broadcastSync();
-  }, [inquiries]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.IDEAS, JSON.stringify(ideas));
-    broadcastSync();
-  }, [ideas]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.PORTFOLIO, JSON.stringify(portfolio));
-    broadcastSync();
-  }, [portfolio]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REVIEWS, JSON.stringify(reviews));
-    broadcastSync();
-  }, [reviews]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.TEAM, JSON.stringify(teamMembers));
-    broadcastSync();
-  }, [teamMembers]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
-  }, [currentUser]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.FAQS, JSON.stringify(faqs));
-  }, [faqs]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(notifications));
-  }, [notifications]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.PUSH_ALERTS, JSON.stringify(pushAlerts));
-  }, [pushAlerts]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.AUTH, isAdminLoggedIn ? 'true' : 'false');
-  }, [isAdminLoggedIn]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.BOOKINGS, JSON.stringify(bookings));
-  }, [bookings]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.STUDIO_CONFIG, JSON.stringify(studioConfig));
-  }, [studioConfig]);
-
-  // Real delivery stats (automatically calculated, never typed by hand)
   const deliveryStats = calculateLiveDeliveryStats(projects, reviews);
 
-  // Push Notification Dispatcher
   const emitPushAlert = (category: PushNotificationPayload['category'], title: string, body: string) => {
     const alert: PushNotificationPayload = {
-      id: `push-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: createEntityId('push'),
       title,
       body,
       category,
@@ -748,338 +1041,345 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPushAlerts((prev) => [alert, ...prev.slice(0, 24)]);
   };
 
-  // Actions
   const updateSettings = (newSettings: Partial<StudioSettings>) => {
     setSettings((prev) => ({ ...prev, ...newSettings }));
   };
 
-  const setCurrentUserRole = (role: 'owner' | 'admin' | 'team') => {
-    const match = teamMembers.find((m) => m.role === role) || {
-      id: `user-${role}`,
-      name: role === 'owner' ? 'Harsha (Owner)' : role === 'admin' ? 'Studio Admin' : 'Editor (Team)',
-      email: role === 'owner' ? 'unknowneditor910@gmail.com' : `${role}@drishya.studio`,
-      role,
+  const savePrivateConfig = async (updates: Partial<Omit<StudioPrivateConfig, 'id'>>) => {
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner authentication required to update studio contact configuration.');
+    }
+    const now = new Date().toISOString();
+    const payload: StudioPrivateConfig = {
+      id: 'private',
+      contactEmail: (updates.contactEmail ?? privateConfig.contactEmail).trim().slice(0, 160),
+      instagramHandle: (updates.instagramHandle ?? privateConfig.instagramHandle).replace(/^@/, '').trim().slice(0, 80),
+      autoReplyTemplate: (updates.autoReplyTemplate ?? privateConfig.autoReplyTemplate).slice(0, 2000),
+      updatedAt: now,
     };
-    setCurrentUser(match);
+    try {
+      await setDoc(doc(db, 'studio_config', 'private'), payload);
+      setPrivateConfig(payload);
+      setSettings((prev) => ({
+        ...prev,
+        contactEmail: payload.contactEmail,
+        instagramHandle: payload.instagramHandle,
+        autoReplyTemplate: payload.autoReplyTemplate,
+      }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'studio_config/private');
+    }
   };
 
-  const addTeamMember = (member: Omit<TeamMember, 'id' | 'createdAt'>) => {
-    const newMember: TeamMember = {
-      ...member,
-      id: `team-${Date.now()}`,
-      createdAt: new Date().toISOString(),
+  const saveAdminUser = async (record: {
+    id: string;
+    email: string;
+    displayName: string;
+    role: 'owner' | 'admin';
+    active: boolean;
+  }) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    const now = new Date().toISOString();
+    const existing = adminUsers.find((a) => a.id === record.id);
+    const payload: AdminUserRecord = {
+      id: record.id.trim(),
+      email: record.email.trim(),
+      displayName: record.displayName.trim(),
+      role: record.role,
+      active: record.active,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
     };
-    setTeamMembers((prev) => [...prev, newMember]);
+    try {
+      await setDoc(doc(db, 'admins', payload.id), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `admins/${payload.id}`);
+    }
   };
 
-  const deleteTeamMember = (id: string) => {
-    setTeamMembers((prev) => prev.filter((m) => m.id !== id));
+  const deleteAdminUser = async (id: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await deleteDoc(doc(db, 'admins', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `admins/${id}`);
+    }
   };
 
-  const addProject = (p: Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'progressPercent'>) => {
+  const updateCustomerNotes = async (customerId: string, notes: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await updateDoc(doc(db, 'customers', customerId), {
+        notes: notes.trim().slice(0, 2000),
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `customers/${customerId}`);
+    }
+  };
+
+  // Projects (Firestore persisted, owner only)
+  const addProject = async (
+    p: Omit<Project, 'id' | 'createdAt' | 'updatedAt' | 'progressPercent'>
+  ): Promise<Project> => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    const now = new Date().toISOString();
     const progress = calculateProjectProgress(p.tasks);
     const isCompleted = progress.isAllDone || p.status === 'Completed';
-    const deliveredDate = isCompleted ? p.deliveredDate || new Date().toISOString().split('T')[0] : null;
-
+    const deliveredDate = isCompleted ? p.deliveredDate || now.split('T')[0] : null;
+    const id = createEntityId('proj');
     const newProj: Project = {
       ...p,
-      id: `proj-${Date.now()}`,
-      startDate: p.startDate || new Date().toISOString().split('T')[0],
+      id,
+      startDate: p.startDate || now.split('T')[0],
       deadline: p.deadline || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
       deliveredDate,
       progressPercent: progress.percent,
       status: isCompleted ? 'Completed' : p.status,
-      assigneeIds: p.assigneeIds || [currentUser.id],
-      reviewToken: `rev-${Math.random().toString(36).substring(2, 10)}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
     };
 
-    setProjects((prev) => [newProj, ...prev]);
-
-    if (newProj.assigneeIds && newProj.assigneeIds.length > 0) {
-      emitPushAlert('project_assigned', 'Project Assigned', `You were assigned to "${newProj.title}".`);
+    try {
+      await setDoc(doc(db, 'projects', id), {
+        id: newProj.id,
+        clientName: newProj.clientName.slice(0, 120),
+        clientContact: (newProj.clientContact || '').slice(0, 160),
+        service: newProj.service,
+        title: newProj.title.slice(0, 160),
+        description: (newProj.description || '').slice(0, 4000),
+        startDate: newProj.startDate,
+        deadline: newProj.deadline,
+        deliveredDate: newProj.deliveredDate,
+        status: newProj.status,
+        progressPercent: newProj.progressPercent,
+        createdAt: newProj.createdAt,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `projects/${id}`);
     }
-
-    if (isCompleted) {
-      emitPushAlert('project_completed', 'Project Completed', `"${newProj.title}" has been delivered.`);
-    }
-
     return newProj;
   };
 
-  const updateProject = (id: string, updates: Partial<Project>) => {
-    setProjects((prev) =>
-      prev.map((proj) => {
-        if (proj.id !== id) return proj;
-        const tasks = updates.tasks || proj.tasks;
-        const progress = calculateProjectProgress(tasks);
+  const updateProject = async (id: string, updates: Partial<Project>) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    const payload: Record<string, unknown> = {};
+    if (updates.clientName !== undefined) payload.clientName = updates.clientName.slice(0, 120);
+    if (updates.clientContact !== undefined) payload.clientContact = updates.clientContact.slice(0, 160);
+    if (updates.service !== undefined) payload.service = updates.service;
+    if (updates.title !== undefined) payload.title = updates.title.slice(0, 160);
+    if (updates.description !== undefined) payload.description = updates.description.slice(0, 4000);
+    if (updates.startDate !== undefined) payload.startDate = updates.startDate;
+    if (updates.deadline !== undefined) payload.deadline = updates.deadline;
+    if (updates.deliveredDate !== undefined) payload.deliveredDate = updates.deliveredDate;
+    if (updates.status !== undefined) payload.status = updates.status;
+    if (updates.progressPercent !== undefined) payload.progressPercent = updates.progressPercent;
 
-        const willBeCompleted =
-          updates.status === 'Completed' ||
-          (progress.isAllDone && proj.status !== 'Completed');
-
-        // Automatically set deliveredDate upon completion
-        const deliveredDate = willBeCompleted
-          ? updates.deliveredDate || proj.deliveredDate || new Date().toISOString().split('T')[0]
-          : updates.status && updates.status !== 'Completed'
-          ? null
-          : proj.deliveredDate;
-
-        const updatedStatus = willBeCompleted
-          ? 'Completed'
-          : updates.status || proj.status;
-
-        if (willBeCompleted && proj.status !== 'Completed') {
-          emitPushAlert('project_completed', 'Project Completed & Delivered', `"${proj.title}" has been marked Completed.`);
-        }
-
-        return {
-          ...proj,
-          ...updates,
-          tasks,
-          progressPercent: progress.percent,
-          status: updatedStatus,
-          deliveredDate,
-          updatedAt: new Date().toISOString(),
-        };
-      })
-    );
+    try {
+      await updateDoc(doc(db, 'projects', id), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `projects/${id}`);
+    }
   };
 
-  const deleteProject = (id: string) => {
-    setProjects((prev) => prev.filter((p) => p.id !== id));
+  const deleteProject = async (id: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await deleteDoc(doc(db, 'projects', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `projects/${id}`);
+    }
   };
 
-  const toggleProjectTask = (projectId: string, taskId: string) => {
-    setProjects((prev) =>
-      prev.map((proj) => {
-        if (proj.id !== projectId) return proj;
-        const newTasks = proj.tasks.map((t) => (t.id === taskId ? { ...t, isDone: !t.isDone } : t));
-        const progress = calculateProjectProgress(newTasks);
-        const autoCompleted = progress.isAllDone;
-
-        const deliveredDate = autoCompleted
-          ? proj.deliveredDate || new Date().toISOString().split('T')[0]
-          : proj.deliveredDate;
-
-        return {
-          ...proj,
-          tasks: newTasks,
-          progressPercent: progress.percent,
-          status: autoCompleted ? 'Completed' : proj.status === 'Completed' ? 'In Progress' : proj.status,
-          deliveredDate: autoCompleted ? deliveredDate : null,
-          updatedAt: new Date().toISOString(),
-        };
-      })
-    );
+  const toggleProjectTask = async (projectId: string, taskId: string) => {
+    const proj = projects.find((p) => p.id === projectId);
+    if (!proj) return;
+    const newTasks = proj.tasks.map((t) => (t.id === taskId ? { ...t, isDone: !t.isDone } : t));
+    const progress = calculateProjectProgress(newTasks);
+    await updateProject(projectId, {
+      progressPercent: progress.percent,
+      status: progress.isAllDone ? 'Completed' : proj.status,
+    });
   };
 
-  const addProjectTask = (projectId: string, label: string) => {
+  const addProjectTask = async (projectId: string, label: string) => {
     if (!label.trim()) return;
-    setProjects((prev) =>
-      prev.map((proj) => {
-        if (proj.id !== projectId) return proj;
-        const newTask: ProjectTask = {
-          id: `t-${Date.now()}`,
-          label: label.trim(),
-          isDone: false,
-          order: proj.tasks.length + 1,
-        };
-        const updatedTasks = [...proj.tasks, newTask];
-        const progress = calculateProjectProgress(updatedTasks);
-        return {
-          ...proj,
-          tasks: updatedTasks,
-          progressPercent: progress.percent,
-          updatedAt: new Date().toISOString(),
-        };
-      })
-    );
+    const proj = projects.find((p) => p.id === projectId);
+    if (!proj) return;
+    const nextTasks: ProjectTask[] = [
+      ...proj.tasks,
+      { id: createEntityId('task'), label: label.trim(), isDone: false, order: proj.tasks.length + 1 },
+    ];
+    const progress = calculateProjectProgress(nextTasks);
+    await updateProject(projectId, { progressPercent: progress.percent });
   };
 
-  const deleteProjectTask = (projectId: string, taskId: string) => {
-    setProjects((prev) =>
-      prev.map((proj) => {
-        if (proj.id !== projectId) return proj;
-        const updatedTasks = proj.tasks.filter((t) => t.id !== taskId);
-        const progress = calculateProjectProgress(updatedTasks);
-        return {
-          ...proj,
-          tasks: updatedTasks,
-          progressPercent: progress.percent,
-          updatedAt: new Date().toISOString(),
-        };
-      })
-    );
+  const deleteProjectTask = async (projectId: string, taskId: string) => {
+    const proj = projects.find((p) => p.id === projectId);
+    if (!proj) return;
+    const nextTasks = proj.tasks.filter((t) => t.id !== taskId);
+    const progress = calculateProjectProgress(nextTasks);
+    await updateProject(projectId, { progressPercent: progress.percent });
   };
 
-  const assignProjectMember = (projectId: string, memberId: string) => {
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== projectId) return p;
-        const existing = p.assigneeIds || [];
-        const updated = existing.includes(memberId)
-          ? existing.filter((id) => id !== memberId)
-          : [...existing, memberId];
-        return { ...p, assigneeIds: updated };
-      })
-    );
-  };
+  // Inquiries (Awaited real Firestore commit + immutable audit log)
+  const submitInquiry = async (
+    data: Omit<Inquiry, 'id' | 'status' | 'createdAt'>
+  ): Promise<{ success: boolean; inquiry?: Inquiry; error?: string }> => {
+    const now = new Date().toISOString();
+    const id = createEntityId('inq');
+    const historyId = createEntityId('hist');
 
-  const submitInquiry = (data: Omit<Inquiry, 'id' | 'status' | 'createdAt'>) => {
     const newInquiry: Inquiry = {
       ...data,
-      id: `inq-${Date.now()}`,
+      id,
       status: 'New',
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
-    setInquiries((prev) => [newInquiry, ...prev]);
 
-    // Format auto-reply email template
-    const emailBody = settings.autoReplyTemplate
-      .replace('{NAME}', newInquiry.name)
-      .replace('{SERVICE}', newInquiry.service.replace('_', ' ').toUpperCase())
-      .replace('{CONTACT_METHOD}', newInquiry.phone || newInquiry.email);
-
-    // Push alert
-    emitPushAlert('new_inquiry', 'New Client Inquiry Received', `${newInquiry.name} requested details on ${newInquiry.service.replace('_', ' ')}.`);
-
-    const notif: StudioNotification = {
-      id: `notif-${Date.now()}`,
-      title: `Inquiry from ${newInquiry.name}`,
-      message: `${newInquiry.name} submitted a project brief.`,
-      type: 'inquiry',
-      timestamp: new Date().toISOString(),
-      read: false,
-      emailPreview: {
-        to: newInquiry.email,
-        subject: `Thank you for contacting Drishya`,
-        body: emailBody,
-      },
+    const inquiryDoc: Record<string, unknown> = {
+      id,
+      name: newInquiry.name.trim().slice(0, 120),
+      email: newInquiry.email.trim().slice(0, 160),
+      service: newInquiry.service.slice(0, 64),
+      details: newInquiry.details.trim().slice(0, 3000),
+      status: 'New',
+      createdAt: now,
     };
-    setNotifications((prev) => [notif, ...prev]);
+    if (newInquiry.phone?.trim()) inquiryDoc.phone = newInquiry.phone.trim().slice(0, 40);
+    if (newInquiry.deadline?.trim()) inquiryDoc.deadline = newInquiry.deadline.trim().slice(0, 32);
+    if (newInquiry.referenceLink?.trim()) inquiryDoc.referenceLink = newInquiry.referenceLink.trim().slice(0, 1000);
 
-    // Persist to Firestore
     try {
-      setDoc(doc(db, 'inquiries', newInquiry.id), {
-        id: newInquiry.id,
-        name: newInquiry.name,
-        email: newInquiry.email,
-        phone: newInquiry.phone || '',
-        service: newInquiry.service,
-        deadline: newInquiry.deadline || '',
-        details: newInquiry.details,
-        referenceLink: newInquiry.referenceLink || '',
-        status: newInquiry.status,
-        createdAt: newInquiry.createdAt,
-      }).catch((err) => {
-        handleFirestoreError(err, OperationType.CREATE, `inquiries/${newInquiry.id}`);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'inquiries', id), inquiryDoc);
+      batch.set(doc(db, 'status_history', historyId), {
+        id: historyId,
+        entityType: 'inquiry',
+        entityId: id,
+        entityRef: id,
+        previousStatus: '',
+        newStatus: 'New',
+        changedBy: 'client',
+        note: `Inquiry topic: ${inquiryDoc.service}`,
+        createdAt: now,
       });
+      await batch.commit();
+      return { success: true, inquiry: newInquiry };
     } catch (err) {
-      console.warn('Inquiry Firestore write error:', err);
+      logFirestoreDiagnostic(err, OperationType.CREATE, `inquiries/${id}`);
+      return {
+        success: false,
+        error: 'Could not save your query to the studio database. Please check your input or try direct email.',
+      };
     }
-
-    return { success: true, inquiry: newInquiry };
   };
 
-  const updateInquiryStatus = (id: string, status: Inquiry['status']) => {
-    setInquiries((prev) => prev.map((inq) => (inq.id === id ? { ...inq, status } : inq)));
+  const updateInquiryStatus = async (id: string, status: Inquiry['status']) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    const existing = inquiries.find((i) => i.id === id);
+    const now = new Date().toISOString();
+    const historyId = createEntityId('hist');
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'inquiries', id), { status });
+      batch.set(doc(db, 'status_history', historyId), {
+        id: historyId,
+        entityType: 'inquiry',
+        entityId: id,
+        entityRef: existing?.email || id,
+        previousStatus: existing?.status || '',
+        newStatus: status,
+        changedBy: currentUser.email || 'owner',
+        createdAt: now,
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `inquiries/${id}`);
+    }
   };
 
-  const convertInquiryToProject = (inquiryId: string): Project | null => {
+  const convertInquiryToProject = async (inquiryId: string): Promise<Project | null> => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
     const inq = inquiries.find((i) => i.id === inquiryId);
     if (!inq) return null;
-
-    const defaultTasks: ProjectTask[] = [
-      { id: `t-cv1-${Date.now()}`, label: 'Creative briefing & Asset ingest', isDone: false, order: 1 },
-      { id: `t-cv2-${Date.now()}`, label: 'Rough cut assembly & Sound design', isDone: false, order: 2 },
-      { id: `t-cv3-${Date.now()}`, label: 'Color grade & Client review', isDone: false, order: 3 },
-      { id: `t-cv4-${Date.now()}`, label: 'Final delivery & Master release', isDone: false, order: 4 },
-    ];
-
     const today = new Date().toISOString().split('T')[0];
-    const defaultDeadline = inq.deadline || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
-
-    const newProject: Project = {
-      id: `proj-${Date.now()}`,
+    const deadline = inq.deadline || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+    const proj = await addProject({
       clientName: inq.name,
       clientContact: inq.phone ? `${inq.email} / ${inq.phone}` : inq.email,
       service: inq.service,
       title: `${inq.service.replace('_', ' ').toUpperCase()} for ${inq.name}`,
       description: inq.details,
       startDate: today,
-      deadline: defaultDeadline,
+      deadline,
       deliveredDate: null,
       price: 0,
       paymentStatus: 'Unpaid',
       status: 'Pending',
-      progressPercent: 0,
-      tasks: defaultTasks,
-      assigneeIds: [currentUser.id],
-      reviewToken: `rev-${Math.random().toString(36).substring(2, 10)}`,
-      notes: `Converted from Inquiry #${inq.id.slice(-5)}. Reference: ${inq.referenceLink || 'None'}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    setProjects((prev) => [newProject, ...prev]);
-    updateInquiryStatus(inquiryId, 'Converted');
-
-    emitPushAlert('project_assigned', 'Inquiry Converted', `New project "${newProject.title}" initialized.`);
-
-    return newProject;
+      tasks: [],
+      assigneeIds: currentUser.id ? [currentUser.id] : [],
+    });
+    await updateInquiryStatus(inquiryId, 'Converted');
+    return proj;
   };
 
-  const deleteInquiry = (id: string) => {
-    setInquiries((prev) => prev.filter((i) => i.id !== id));
+  const deleteInquiry = async (id: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await deleteDoc(doc(db, 'inquiries', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `inquiries/${id}`);
+    }
   };
 
-  const submitIdea = (
+  // Creative Concepts
+  const submitIdea = async (
     data: Omit<
       IdeaSubmission,
       'id' | 'status' | 'sharePercent' | 'amountEarned' | 'amountOwed' | 'amountPaid' | 'createdAt'
     >
   ) => {
+    const now = new Date().toISOString();
+    const id = createEntityId('idea');
     const newIdea: IdeaSubmission = {
       ...data,
-      id: `idea-${Date.now()}`,
+      id,
       status: 'New',
-      sharePercent: 20, // Default baseline proposal
+      sharePercent: 20,
       amountEarned: 0,
       amountOwed: 0,
       amountPaid: 0,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
-    setIdeas((prev) => [newIdea, ...prev]);
 
-    emitPushAlert('new_idea', 'New Creative Concept Submitted', `${newIdea.name} submitted concept: "${newIdea.title}".`);
-
-    // Persist to Firestore
     try {
-      setDoc(doc(db, 'creative_concepts', newIdea.id), {
-        id: newIdea.id,
-        name: newIdea.name,
-        contact: newIdea.contact,
-        title: newIdea.title,
-        description: newIdea.description,
-        category: newIdea.category || 'Creative Concept',
-        fileUrl: newIdea.fileUrl || '',
-        consent: newIdea.consent ?? true,
-        status: newIdea.status,
-        createdAt: newIdea.createdAt,
-      }).catch((err) => {
-        handleFirestoreError(err, OperationType.CREATE, `creative_concepts/${newIdea.id}`);
+      await setDoc(doc(db, 'creative_concepts', id), {
+        id,
+        name: newIdea.name.trim().slice(0, 120),
+        contact: newIdea.contact.trim().slice(0, 160),
+        title: newIdea.title.trim().slice(0, 160),
+        description: newIdea.description.trim().slice(0, 4000),
+        category: (newIdea.category || 'Creative Concept').slice(0, 64),
+        fileUrl: (newIdea.fileUrl || '').slice(0, 1000),
+        consent: true,
+        status: 'New',
+        createdAt: now,
       });
+      return { success: true, idea: newIdea };
     } catch (err) {
-      console.warn('Creative Concept Firestore write error:', err);
+      logFirestoreDiagnostic(err, OperationType.CREATE, `creative_concepts/${id}`);
+      return { success: false, error: 'Could not save creative concept. Please try again.' };
     }
-
-    return { success: true, idea: newIdea };
   };
 
-  const updateIdeaStatus = (id: string, status: IdeaSubmission['status']) => {
-    setIdeas((prev) => prev.map((idea) => (idea.id === id ? { ...idea, status } : idea)));
+  const updateIdeaStatus = async (id: string, status: IdeaSubmission['status']) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await updateDoc(doc(db, 'creative_concepts', id), { status });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `creative_concepts/${id}`);
+    }
   };
 
   const updateIdeaFinancials = (
@@ -1106,89 +1406,70 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   };
 
-  const deleteIdea = (id: string) => {
-    setIdeas((prev) => prev.filter((i) => i.id !== id));
+  const deleteIdea = async (id: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await deleteDoc(doc(db, 'creative_concepts', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `creative_concepts/${id}`);
+    }
   };
 
-  // Review System
-  const submitReview = (
+  // Reviews
+  const submitReview = async (
     projectId: string,
     clientName: string,
     rating: number,
     comment: string,
     service?: string
   ) => {
-    const proj = projects.find((p) => p.id === projectId);
+    const now = new Date().toISOString();
+    const id = createEntityId('rev');
     const newReview: Review = {
-      id: `rev-${Date.now()}`,
-      projectId,
-      projectTitle: proj ? proj.title : 'Creative Project',
-      clientName: clientName.trim(),
-      rating: Math.min(5, Math.max(1, rating)),
-      comment: comment.trim(),
-      service: service || (proj ? proj.service : 'video_editing'),
-      isApproved: false, // Requires Harsha's approval before public display
-      createdAt: new Date().toISOString(),
+      id,
+      projectId: projectId.slice(0, 128),
+      projectTitle: 'Creative Project',
+      clientName: clientName.trim().slice(0, 120),
+      rating: Math.min(5, Math.max(1, Math.round(rating))),
+      comment: comment.trim().slice(0, 1500),
+      service: (service || 'video_editing').slice(0, 64),
+      isApproved: false,
+      createdAt: now,
     };
 
-    setReviews((prev) => [newReview, ...prev]);
-
-    const notif: StudioNotification = {
-      id: `notif-rev-${Date.now()}`,
-      title: `Client Review Submitted by ${newReview.clientName}`,
-      message: `Rated ${newReview.rating}★: "${newReview.comment.substring(0, 40)}..."`,
-      type: 'review',
-      timestamp: new Date().toISOString(),
-      read: false,
-    };
-    setNotifications((prev) => [notif, ...prev]);
-
-    // Persist to Firestore
     try {
-      setDoc(doc(db, 'reviews', newReview.id), {
-        id: newReview.id,
-        projectId: newReview.projectId,
-        projectTitle: newReview.projectTitle,
-        clientName: newReview.clientName,
-        rating: newReview.rating,
-        comment: newReview.comment,
-        service: newReview.service,
+      await setDoc(doc(db, 'reviews', id), {
+        ...newReview,
         isApproved: false,
-        createdAt: newReview.createdAt,
-      }).catch((err) => {
-        handleFirestoreError(err, OperationType.CREATE, `reviews/${newReview.id}`);
       });
+      return { success: true, review: newReview };
     } catch (err) {
-      console.warn('Review Firestore write error:', err);
+      logFirestoreDiagnostic(err, OperationType.CREATE, `reviews/${id}`);
+      return { success: false, error: 'Could not submit review.' };
     }
-
-    return { success: true, review: newReview };
   };
 
-  const approveReview = (id: string) => {
-    setReviews((prev) =>
-      prev.map((r) => {
-        if (r.id === id) {
-          const updatedApproval = !r.isApproved;
-          try {
-            updateDoc(doc(db, 'reviews', id), { isApproved: updatedApproval }).catch((err) => {
-              console.warn('Firestore review approval update error:', err);
-            });
-          } catch (err) {
-            console.warn('Firestore updateDoc error:', err);
-          }
-          return { ...r, isApproved: updatedApproval };
-        }
-        return r;
-      })
-    );
+  const approveReview = async (id: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    const target = reviews.find((r) => r.id === id);
+    if (!target) return;
+    try {
+      await updateDoc(doc(db, 'reviews', id), { isApproved: !target.isApproved });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `reviews/${id}`);
+    }
   };
 
-  const deleteReview = (id: string) => {
-    setReviews((prev) => prev.filter((r) => r.id !== id));
+  const deleteReview = async (id: string) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    try {
+      await deleteDoc(doc(db, 'reviews', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `reviews/${id}`);
+    }
   };
 
-  // Portfolio (Persisted to Firestore & synced locally)
+  // Portfolio CRUD + Media tracking
   const buildPortfolioPayload = (item: PortfolioItem) => {
     const payload: Record<string, unknown> = {
       id: item.id,
@@ -1212,8 +1493,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return payload;
   };
 
-  const addPortfolioItem = async (item: Omit<PortfolioItem, 'id'>): Promise<PortfolioItem> => {
+  const addPortfolioItem = async (
+    item: Omit<PortfolioItem, 'id'>,
+    uploadedMedia?: {
+      kind: PortfolioMediaRecord['kind'];
+      storagePath: string;
+      downloadUrl: string;
+      mimeType: string;
+      sizeBytes: number;
+    }
+  ): Promise<PortfolioItem> => {
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner sign-in required to add portfolio items.');
+    }
     const now = new Date().toISOString();
+    const id = createEntityId('port');
     const nextOrder =
       typeof item.order === 'number'
         ? item.order
@@ -1223,79 +1517,109 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const newItem: PortfolioItem = {
       ...item,
-      id: `port-${Date.now()}`,
+      id,
       order: nextOrder,
       createdAt: item.createdAt || now,
       updatedAt: now,
     };
 
-    setPortfolio((prev) => [...prev, newItem].sort((a, b) => a.order - b.order));
-
-    if (firebaseOwnerVerified) {
-      try {
-        await setDoc(doc(db, 'portfolio', newItem.id), buildPortfolioPayload(newItem));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `portfolio/${newItem.id}`);
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'portfolio', id), buildPortfolioPayload(newItem));
+      if (uploadedMedia && uploadedMedia.storagePath) {
+        const mediaId = createEntityId('media');
+        batch.set(doc(db, 'portfolio_media', mediaId), {
+          id: mediaId,
+          portfolioId: id,
+          kind: uploadedMedia.kind,
+          storagePath: uploadedMedia.storagePath.slice(0, 300),
+          downloadUrl: uploadedMedia.downloadUrl.slice(0, 2048),
+          mimeType: uploadedMedia.mimeType.slice(0, 80),
+          sizeBytes: Math.max(0, Math.round(uploadedMedia.sizeBytes)),
+          isPublic: Boolean(newItem.isVisible),
+          createdAt: now,
+          updatedAt: now,
+        });
       }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `portfolio/${id}`);
     }
 
     return newItem;
   };
 
   const updatePortfolioItem = async (id: string, updates: Partial<PortfolioItem>): Promise<void> => {
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner sign-in required to update portfolio items.');
+    }
     const now = new Date().toISOString();
-    const existingItem = portfolio.find((p) => p.id === id);
-
-    setPortfolio((prev) =>
-      prev
-        .map((item) => (item.id === id ? { ...item, ...updates, updatedAt: now } : item))
-        .sort((a, b) => a.order - b.order)
-    );
-
-    if (firebaseOwnerVerified && existingItem) {
-      const firestoreUpdates: Record<string, unknown> = { updatedAt: now };
-      const allowedKeys: (keyof PortfolioItem)[] = [
-        'type',
-        'title',
-        'category',
-        'tagline',
-        'mediaUrl',
-        'thumbnailUrl',
-        'beforeUrl',
-        'afterUrl',
-        'instagramUrl',
-        'mediaSourceType',
-        'aspectRatio',
-        'duration',
-        'order',
-        'isVisible',
-      ];
-      for (const key of allowedKeys) {
-        if (key in updates && updates[key] !== undefined) {
-          firestoreUpdates[key] = updates[key];
-        }
+    const firestoreUpdates: Record<string, unknown> = { updatedAt: now };
+    const allowedKeys: (keyof PortfolioItem)[] = [
+      'type',
+      'title',
+      'category',
+      'tagline',
+      'mediaUrl',
+      'thumbnailUrl',
+      'beforeUrl',
+      'afterUrl',
+      'instagramUrl',
+      'mediaSourceType',
+      'aspectRatio',
+      'duration',
+      'order',
+      'isVisible',
+    ];
+    for (const key of allowedKeys) {
+      if (key in updates && updates[key] !== undefined) {
+        firestoreUpdates[key] = updates[key];
       }
-      try {
-        await updateDoc(doc(db, 'portfolio', id), firestoreUpdates);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `portfolio/${id}`);
+    }
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'portfolio', id), firestoreUpdates);
+      if ('isVisible' in updates) {
+        portfolioMedia
+          .filter((m) => m.portfolioId === id)
+          .forEach((m) => {
+            batch.update(doc(db, 'portfolio_media', m.id), {
+              isPublic: Boolean(updates.isVisible),
+              updatedAt: now,
+            });
+          });
       }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `portfolio/${id}`);
     }
   };
 
   const deletePortfolioItem = async (id: string): Promise<void> => {
-    setPortfolio((prev) => prev.filter((item) => item.id !== id));
-
-    if (firebaseOwnerVerified) {
-      try {
-        await deleteDoc(doc(db, 'portfolio', id));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `portfolio/${id}`);
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner sign-in required to delete portfolio items.');
+    }
+    const linkedMedia = portfolioMedia.filter((m) => m.portfolioId === id);
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'portfolio', id));
+      linkedMedia.forEach((m) => {
+        batch.delete(doc(db, 'portfolio_media', m.id));
+      });
+      await batch.commit();
+      for (const m of linkedMedia) {
+        await deleteStorageFileByPath(m.storagePath);
       }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `portfolio/${id}`);
     }
   };
 
   const movePortfolioItem = async (id: string, direction: 'up' | 'down'): Promise<void> => {
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner sign-in required to reorder portfolio items.');
+    }
     const sorted = [...portfolio].sort((a, b) => a.order - b.order);
     const index = sorted.findIndex((item) => item.id === id);
     if (index === -1) return;
@@ -1307,45 +1631,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     reordered.splice(swapIndex, 0, moved);
 
     const now = new Date().toISOString();
-    const normalized = reordered.map((item, idx) => ({
-      ...item,
-      order: idx,
-      updatedAt: now,
-    }));
-
-    setPortfolio(normalized);
-
-    if (firebaseOwnerVerified) {
-      try {
-        const batch = writeBatch(db);
-        normalized.forEach((item) => {
-          batch.update(doc(db, 'portfolio', item.id), {
-            order: item.order,
-            updatedAt: now,
-          });
+    try {
+      const batch = writeBatch(db);
+      reordered.forEach((item, idx) => {
+        batch.update(doc(db, 'portfolio', item.id), {
+          order: idx,
+          updatedAt: now,
         });
-        await batch.commit();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, 'portfolio/reorder');
-      }
+      });
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'portfolio/reorder');
     }
   };
 
-  // FAQs
-  const addFaq = (f: Omit<FAQItem, 'id'>) => {
-    const newFaq: FAQItem = { ...f, id: `faq-${Date.now()}` };
-    setFaqs((prev) => [...prev, newFaq]);
-  };
-
-  const updateFaq = (id: string, updates: Partial<FAQItem>) => {
-    setFaqs((prev) => prev.map((f) => (f.id === id ? { ...f, ...updates } : f)));
-  };
-
-  const deleteFaq = (id: string) => {
-    setFaqs((prev) => prev.filter((f) => f.id !== id));
-  };
-
-  // Bookings & Public Studio Config
+  // Atomic Slot-Locked Booking + Customer Profile + Payment Record + Optional UTR Proof
   const submitBooking = async (data: {
     serviceId: string;
     serviceTitle: string;
@@ -1361,7 +1661,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     totalPriceInr: number | null;
     paymentReference?: string;
   }): Promise<{ success: boolean; booking?: Booking; error?: string }> => {
+    const validation = validateBookingInput({
+      serviceId: data.serviceId,
+      serviceTitle: data.serviceTitle,
+      clientName: data.clientName,
+      clientEmail: data.clientEmail,
+      clientPhone: data.clientPhone,
+      clientInstagram: data.clientInstagram,
+      preferredDate: data.preferredDate,
+      preferredSlot: data.preferredSlot,
+      projectDetails: data.projectDetails,
+      referenceLink: data.referenceLink,
+      paymentReference: data.paymentReference,
+    });
+    if (!validation.isValid) {
+      const firstErr = Object.values(validation.errors)[0] || 'Please fix invalid booking fields.';
+      return { success: false, error: firstErr };
+    }
+
     if (
+      firebaseOwnerVerified &&
       checkDuplicateBooking(bookings, {
         clientEmail: data.clientEmail,
         serviceId: data.serviceId,
@@ -1376,14 +1695,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const now = new Date().toISOString();
-    const id = `book-${Date.now()}`;
+    const bookingId = createEntityId('book');
+    const customerId = createEntityId('cust');
+    const paymentRecordId = createEntityId('pay');
+    const historyId = createEntityId('hist');
     const bookingRef = generateBookingRef();
+    const hasConfiguredFixedSlots =
+      availableSlots.some((s) => s.isActive) || studioConfig.availableSlots.length > 0;
+    const slotReservationId = buildSlotReservationId(
+      data.preferredDate,
+      data.preferredSlot,
+      bookingId,
+      hasConfiguredFixedSlots
+    );
+    const slotKey = normalizeSlotKey(data.preferredSlot);
+
     const split = calculateAdvanceSplit(data.totalPriceInr);
-    const cleanPayRef = data.paymentReference?.trim() || '';
+    const cleanPayRef = data.paymentReference?.trim().slice(0, 120) || '';
+    const initialPaymentStatus: Booking['paymentStatus'] = cleanPayRef
+      ? 'Pending Verification'
+      : 'Not Paid Yet';
 
     const newBooking: Booking = {
-      id,
+      id: bookingId,
       bookingRef,
+      customerId,
+      slotReservationId,
+      paymentRecordId,
       serviceId: data.serviceId.slice(0, 64),
       serviceTitle: data.serviceTitle.trim().slice(0, 160),
       appName: data.appName?.trim().slice(0, 80) || undefined,
@@ -1398,16 +1736,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       totalPriceInr: split.totalPriceInr,
       advanceAmountInr: split.advanceAmountInr,
       remainingAmountInr: split.remainingAmountInr,
-      paymentStatus: cleanPayRef ? 'Pending Verification' : 'Not Paid Yet',
-      paymentReference: cleanPayRef.slice(0, 120) || undefined,
+      paymentStatus: initialPaymentStatus,
+      paymentReference: cleanPayRef || undefined,
       bookingStatus: 'Pending Verification',
+      canonicalStatus: resolveCanonicalBookingStatus('Pending Verification', initialPaymentStatus),
       createdAt: now,
       updatedAt: now,
     };
 
-    const firestorePayload: Record<string, unknown> = {
+    const bookingDoc: Record<string, unknown> = {
       id: newBooking.id,
       bookingRef: newBooking.bookingRef,
+      customerId,
+      slotReservationId,
+      paymentRecordId,
       serviceId: newBooking.serviceId,
       serviceTitle: newBooking.serviceTitle,
       clientName: newBooking.clientName,
@@ -1420,239 +1762,595 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       remainingAmountInr: newBooking.remainingAmountInr,
       paymentStatus: newBooking.paymentStatus,
       bookingStatus: newBooking.bookingStatus,
-      createdAt: newBooking.createdAt,
-      updatedAt: newBooking.updatedAt,
+      canonicalStatus: newBooking.canonicalStatus,
+      createdAt: now,
+      updatedAt: now,
     };
-    if (newBooking.appName) firestorePayload.appName = newBooking.appName;
-    if (newBooking.clientPhone) firestorePayload.clientPhone = newBooking.clientPhone;
-    if (newBooking.clientInstagram) firestorePayload.clientInstagram = newBooking.clientInstagram;
-    if (newBooking.referenceLink) firestorePayload.referenceLink = newBooking.referenceLink;
-    if (newBooking.paymentReference) firestorePayload.paymentReference = newBooking.paymentReference;
+    if (newBooking.appName) bookingDoc.appName = newBooking.appName;
+    if (newBooking.clientPhone) bookingDoc.clientPhone = newBooking.clientPhone;
+    if (newBooking.clientInstagram) bookingDoc.clientInstagram = newBooking.clientInstagram;
+    if (newBooking.referenceLink) bookingDoc.referenceLink = newBooking.referenceLink;
+    if (newBooking.paymentReference) bookingDoc.paymentReference = newBooking.paymentReference;
 
-    setBookings((prev) => [newBooking, ...prev]);
-
-    emitPushAlert(
-      'new_booking',
-      'New Studio Booking Received',
-      `${newBooking.clientName} booked ${newBooking.serviceTitle} (${newBooking.bookingRef}).`
-    );
-
-    const notif: StudioNotification = {
-      id: `notif-book-${Date.now()}`,
-      title: `Booking ${newBooking.bookingRef}`,
-      message: `${newBooking.clientName} • ${newBooking.serviceTitle} • ${newBooking.paymentStatus}`,
-      type: 'booking',
-      timestamp: now,
-      read: false,
+    const customerDoc: Record<string, unknown> = {
+      id: customerId,
+      name: newBooking.clientName,
+      email: newBooking.clientEmail,
+      lastBookingId: bookingId,
+      lastBookingRef: bookingRef,
+      totalBookings: 1,
+      createdAt: now,
+      updatedAt: now,
     };
-    setNotifications((prev) => [notif, ...prev]);
+    if (newBooking.clientPhone) customerDoc.phone = newBooking.clientPhone;
+    if (newBooking.clientInstagram) customerDoc.instagramHandle = newBooking.clientInstagram;
 
-    try {
-      await setDoc(doc(db, 'bookings', newBooking.id), firestorePayload);
-    } catch (err) {
-      console.warn('Booking Firestore write error:', err);
+    const paymentDoc: Record<string, unknown> = {
+      id: paymentRecordId,
+      bookingId,
+      bookingRef,
+      totalAmountInr: split.totalPriceInr,
+      advanceAmountInr: split.advanceAmountInr,
+      remainingAmountInr: split.remainingAmountInr,
+      paidAmountInr: 0,
+      paymentStatus: initialPaymentStatus,
+      paymentMethod: cleanPayRef ? 'UPI' : 'Pending',
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (cleanPayRef) {
+      paymentDoc.paymentReference = cleanPayRef;
+      paymentDoc.submittedAt = now;
     }
 
-    return { success: true, booking: newBooking };
+    const slotDoc = {
+      id: slotReservationId,
+      preferredDate: newBooking.preferredDate,
+      slotKey,
+      preferredSlot: newBooking.preferredSlot,
+      status: 'RESERVED',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const historyDoc = {
+      id: historyId,
+      entityType: 'booking',
+      entityId: bookingId,
+      entityRef: bookingRef,
+      previousStatus: '',
+      newStatus: initialPaymentStatus,
+      changedBy: 'client',
+      note: `Booked ${newBooking.serviceTitle} for ${newBooking.preferredDate} (${newBooking.preferredSlot})`,
+      createdAt: now,
+    };
+
+    try {
+      await runTransaction(db, async (tx) => {
+        const slotRef = doc(db, 'slot_reservations', slotReservationId);
+        const slotSnap = await tx.get(slotRef);
+        if (slotSnap.exists()) {
+          throw new Error('SLOT_ALREADY_RESERVED');
+        }
+
+        tx.set(slotRef, slotDoc);
+        tx.set(doc(db, 'bookings', bookingId), bookingDoc);
+        tx.set(doc(db, 'customers', customerId), customerDoc);
+        tx.set(doc(db, 'payment_records', paymentRecordId), paymentDoc);
+        tx.set(doc(db, 'status_history', historyId), historyDoc);
+
+        if (cleanPayRef) {
+          const verificationId = createEntityId('ver');
+          tx.set(doc(db, 'payment_verifications', verificationId), {
+            id: verificationId,
+            bookingId,
+            bookingRef,
+            paymentRecordId,
+            submittedUtr: cleanPayRef,
+            verificationStatus: 'Pending',
+            verifiedBy: '',
+            submittedAt: now,
+            verifiedAt: '',
+            createdAt: now,
+          });
+        }
+      });
+
+      return { success: true, booking: newBooking };
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SLOT_ALREADY_RESERVED') {
+        return {
+          success: false,
+          error: 'This date and time slot is already reserved. Please pick another date or time slot.',
+        };
+      }
+      logFirestoreDiagnostic(err, OperationType.WRITE, `bookings/${bookingId}`);
+      return {
+        success: false,
+        error: 'Could not complete reservation in the database. Please try again or contact Harsha directly.',
+      };
+    }
   };
 
-  const updateBooking = async (
-    id: string,
-    updates: Partial<Pick<Booking, 'bookingStatus' | 'paymentStatus' | 'paymentReference' | 'totalPriceInr'>>
-  ): Promise<void> => {
-    const now = new Date().toISOString();
-    let splitUpdates: Partial<Booking> = { ...updates, updatedAt: now };
-
-    if ('totalPriceInr' in updates) {
-      const split = calculateAdvanceSplit(updates.totalPriceInr);
-      splitUpdates = {
-        ...splitUpdates,
-        totalPriceInr: split.totalPriceInr,
-        advanceAmountInr: split.advanceAmountInr,
-        remainingAmountInr: split.remainingAmountInr,
+  // Client submits UTR proof post-booking (never directly verified on client)
+  const submitBookingPaymentReference = async (data: {
+    bookingId: string;
+    bookingRef: string;
+    paymentRecordId?: string;
+    submittedUtr: string;
+  }): Promise<{ success: boolean; verification?: PaymentVerificationRecord; error?: string }> => {
+    const cleanUtr = data.submittedUtr.trim();
+    if (cleanUtr.length < 6 || cleanUtr.length > 120 || !/^[a-zA-Z0-9._\-\/\s]+$/.test(cleanUtr)) {
+      return {
+        success: false,
+        error: 'Please enter a valid 6-120 character UTR / UPI transaction reference.',
       };
     }
 
-    setBookings((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, ...splitUpdates } : b))
-    );
+    const now = new Date().toISOString();
+    const verificationId = createEntityId('ver');
+    const historyId = createEntityId('hist');
+    const record: PaymentVerificationRecord = {
+      id: verificationId,
+      bookingId: data.bookingId,
+      bookingRef: data.bookingRef,
+      paymentRecordId: data.paymentRecordId,
+      submittedUtr: cleanUtr,
+      verificationStatus: 'Pending',
+      verifiedBy: '',
+      submittedAt: now,
+      verifiedAt: '',
+      createdAt: now,
+    };
 
-    if (firebaseOwnerVerified) {
-      try {
-        const firestoreUpdates: Record<string, unknown> = { updatedAt: now };
-        if (splitUpdates.bookingStatus !== undefined) firestoreUpdates.bookingStatus = splitUpdates.bookingStatus;
-        if (splitUpdates.paymentStatus !== undefined) firestoreUpdates.paymentStatus = splitUpdates.paymentStatus;
-        if (splitUpdates.paymentReference !== undefined) firestoreUpdates.paymentReference = splitUpdates.paymentReference;
-        if ('totalPriceInr' in splitUpdates) {
-          firestoreUpdates.totalPriceInr = splitUpdates.totalPriceInr;
-          firestoreUpdates.advanceAmountInr = splitUpdates.advanceAmountInr;
-          firestoreUpdates.remainingAmountInr = splitUpdates.remainingAmountInr;
-        }
-        await updateDoc(doc(db, 'bookings', id), firestoreUpdates);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `bookings/${id}`);
+    try {
+      const batch = writeBatch(db);
+      const docPayload: Record<string, unknown> = {
+        id: record.id,
+        bookingId: record.bookingId,
+        bookingRef: record.bookingRef,
+        submittedUtr: record.submittedUtr,
+        verificationStatus: 'Pending',
+        verifiedBy: '',
+        submittedAt: now,
+        verifiedAt: '',
+        createdAt: now,
+      };
+      if (record.paymentRecordId) {
+        docPayload.paymentRecordId = record.paymentRecordId;
       }
+      batch.set(doc(db, 'payment_verifications', verificationId), docPayload);
+      batch.set(doc(db, 'status_history', historyId), {
+        id: historyId,
+        entityType: 'payment',
+        entityId: data.bookingId,
+        entityRef: data.bookingRef,
+        previousStatus: 'Not Paid Yet',
+        newStatus: 'UTR Submitted',
+        changedBy: 'client',
+        note: `Submitted UTR: ${cleanUtr}`,
+        createdAt: now,
+      });
+      await batch.commit();
+      return { success: true, verification: record };
+    } catch (err) {
+      logFirestoreDiagnostic(err, OperationType.CREATE, `payment_verifications/${verificationId}`);
+      return {
+        success: false,
+        error: 'Could not submit UTR reference. Please send it via WhatsApp or Email.',
+      };
+    }
+  };
+
+  // Owner updates booking status / payment verification atomically across related collections
+  const updateBooking = async (
+    id: string,
+    updates: Partial<
+      Pick<Booking, 'bookingStatus' | 'paymentStatus' | 'paymentReference' | 'totalPriceInr' | 'adminNotes'>
+    >
+  ): Promise<void> => {
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner authentication required to update bookings.');
+    }
+    const existing = bookings.find((b) => b.id === id);
+    if (!existing) return;
+
+    const now = new Date().toISOString();
+    const adminEmail = currentUser.email || 'owner';
+    const nextBookingStatus = updates.bookingStatus ?? existing.bookingStatus;
+    const nextPaymentStatus = updates.paymentStatus ?? existing.paymentStatus;
+    const nextCanonical = resolveCanonicalBookingStatus(nextBookingStatus, nextPaymentStatus);
+
+    const split =
+      'totalPriceInr' in updates
+        ? calculateAdvanceSplit(updates.totalPriceInr)
+        : {
+            totalPriceInr: existing.totalPriceInr,
+            advanceAmountInr: existing.advanceAmountInr,
+            remainingAmountInr: existing.remainingAmountInr,
+          };
+
+    const bookingUpdates: Record<string, unknown> = {
+      bookingStatus: nextBookingStatus,
+      paymentStatus: nextPaymentStatus,
+      canonicalStatus: nextCanonical,
+      updatedAt: now,
+    };
+    if (updates.paymentReference !== undefined) {
+      bookingUpdates.paymentReference = updates.paymentReference.trim().slice(0, 120);
+    }
+    if (updates.adminNotes !== undefined) {
+      bookingUpdates.adminNotes = updates.adminNotes.trim().slice(0, 1000);
+    }
+    if ('totalPriceInr' in updates) {
+      bookingUpdates.totalPriceInr = split.totalPriceInr;
+      bookingUpdates.advanceAmountInr = split.advanceAmountInr;
+      bookingUpdates.remainingAmountInr = split.remainingAmountInr;
+    }
+    if (
+      updates.paymentStatus === 'Advance Verified' ||
+      updates.paymentStatus === 'Paid in Full' ||
+      updates.bookingStatus === 'Confirmed'
+    ) {
+      bookingUpdates.verifiedAt = existing.verifiedAt || now;
+      bookingUpdates.verifiedBy = existing.verifiedBy || adminEmail;
+    }
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'bookings', id), bookingUpdates);
+
+      // Sync linked PaymentRecord
+      const linkedPaymentId =
+        existing.paymentRecordId || paymentRecords.find((p) => p.bookingId === id)?.id;
+      if (linkedPaymentId) {
+        const paidAmountInr =
+          nextPaymentStatus === 'Paid in Full'
+            ? split.totalPriceInr ?? 0
+            : nextPaymentStatus === 'Advance Verified'
+            ? split.advanceAmountInr ?? 0
+            : 0;
+        const payUpdates: Record<string, unknown> = {
+          totalAmountInr: split.totalPriceInr,
+          advanceAmountInr: split.advanceAmountInr,
+          remainingAmountInr: split.remainingAmountInr,
+          paidAmountInr,
+          paymentStatus: nextPaymentStatus,
+          updatedAt: now,
+        };
+        if (updates.paymentReference !== undefined) {
+          payUpdates.paymentReference = updates.paymentReference.trim().slice(0, 120);
+        }
+        if (nextPaymentStatus === 'Advance Verified' || nextPaymentStatus === 'Paid in Full') {
+          payUpdates.verifiedAt = now;
+          payUpdates.verifiedBy = adminEmail;
+        }
+        batch.update(doc(db, 'payment_records', linkedPaymentId), payUpdates);
+      }
+
+      // Sync slot_reservations (confirm or free slot when cancelled)
+      const hasConfiguredFixedSlots =
+        availableSlots.some((s) => s.isActive) || studioConfig.availableSlots.length > 0;
+      const slotId =
+        existing.slotReservationId ||
+        buildSlotReservationId(
+          existing.preferredDate,
+          existing.preferredSlot,
+          existing.id,
+          hasConfiguredFixedSlots
+        );
+      const slotExists = slotReservations.some((sr) => sr.id === slotId);
+      if (slotExists) {
+        if (nextBookingStatus === 'Cancelled') {
+          batch.delete(doc(db, 'slot_reservations', slotId));
+        } else if (
+          nextBookingStatus === 'Confirmed' ||
+          nextBookingStatus === 'In Progress' ||
+          nextBookingStatus === 'Completed'
+        ) {
+          batch.update(doc(db, 'slot_reservations', slotId), {
+            status: 'CONFIRMED',
+            updatedAt: now,
+          });
+        }
+      }
+
+      // Append immutable status_history record
+      const historyId = createEntityId('hist');
+      batch.set(doc(db, 'status_history', historyId), {
+        id: historyId,
+        entityType: 'booking',
+        entityId: id,
+        entityRef: existing.bookingRef,
+        previousStatus: `${existing.bookingStatus} / ${existing.paymentStatus}`.slice(0, 64),
+        newStatus: `${nextBookingStatus} / ${nextPaymentStatus}`.slice(0, 64),
+        changedBy: adminEmail,
+        createdAt: now,
+      });
+
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `bookings/${id}`);
+    }
+  };
+
+  // Owner verifies or rejects a submitted UTR record atomically
+  const verifyPaymentSubmission = async ({
+    verificationId,
+    bookingId,
+    decision,
+    notes,
+  }: {
+    verificationId: string;
+    bookingId: string;
+    decision: 'Verified' | 'Rejected';
+    notes?: string;
+  }) => {
+    if (!firebaseOwnerVerified) throw new Error('Owner authentication required.');
+    const verification = paymentVerifications.find((v) => v.id === verificationId);
+    const booking = bookings.find((b) => b.id === bookingId);
+    if (!verification || !booking) return;
+
+    const now = new Date().toISOString();
+    const adminEmail = currentUser.email || 'owner';
+    const nextPaymentStatus: Booking['paymentStatus'] =
+      decision === 'Verified' ? 'Advance Verified' : 'Not Paid Yet';
+    const nextBookingStatus: Booking['bookingStatus'] =
+      decision === 'Verified' && booking.bookingStatus === 'Pending Verification'
+        ? 'Confirmed'
+        : booking.bookingStatus;
+
+    try {
+      const batch = writeBatch(db);
+      const verUpdate: Record<string, unknown> = {
+        verificationStatus: decision,
+        verifiedBy: adminEmail,
+        verifiedAt: now,
+      };
+      if (notes !== undefined) verUpdate.notes = notes.trim().slice(0, 1000);
+      batch.update(doc(db, 'payment_verifications', verificationId), verUpdate);
+
+      batch.update(doc(db, 'bookings', bookingId), {
+        paymentStatus: nextPaymentStatus,
+        bookingStatus: nextBookingStatus,
+        paymentReference: verification.submittedUtr,
+        canonicalStatus: resolveCanonicalBookingStatus(nextBookingStatus, nextPaymentStatus),
+        verifiedAt: now,
+        verifiedBy: adminEmail,
+        updatedAt: now,
+      });
+
+      const linkedPaymentId =
+        verification.paymentRecordId ||
+        booking.paymentRecordId ||
+        paymentRecords.find((p) => p.bookingId === bookingId)?.id;
+      if (linkedPaymentId) {
+        batch.update(doc(db, 'payment_records', linkedPaymentId), {
+          paymentStatus: nextPaymentStatus,
+          paymentReference: verification.submittedUtr,
+          paidAmountInr: decision === 'Verified' ? booking.advanceAmountInr ?? 0 : 0,
+          verifiedAt: now,
+          verifiedBy: adminEmail,
+          updatedAt: now,
+        });
+      }
+
+      if (decision === 'Verified' && booking.slotReservationId) {
+        const hasSlot = slotReservations.some((s) => s.id === booking.slotReservationId);
+        if (hasSlot) {
+          batch.update(doc(db, 'slot_reservations', booking.slotReservationId), {
+            status: 'CONFIRMED',
+            updatedAt: now,
+          });
+        }
+      }
+
+      const historyId = createEntityId('hist');
+      batch.set(doc(db, 'status_history', historyId), {
+        id: historyId,
+        entityType: 'payment',
+        entityId: bookingId,
+        entityRef: booking.bookingRef,
+        previousStatus: booking.paymentStatus,
+        newStatus: nextPaymentStatus,
+        changedBy: adminEmail,
+        note: `UTR ${verification.submittedUtr} marked ${decision}${notes ? `: ${notes}` : ''}`.slice(0, 500),
+        createdAt: now,
+      });
+
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `payment_verifications/${verificationId}`);
     }
   };
 
   const deleteBooking = async (id: string): Promise<void> => {
-    setBookings((prev) => prev.filter((b) => b.id !== id));
-    if (firebaseOwnerVerified) {
-      try {
-        await deleteDoc(doc(db, 'bookings', id));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `bookings/${id}`);
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner authentication required to delete bookings.');
+    }
+    const existing = bookings.find((b) => b.id === id);
+    const now = new Date().toISOString();
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'bookings', id));
+      if (existing) {
+        const hasConfiguredFixedSlots =
+          availableSlots.some((s) => s.isActive) || studioConfig.availableSlots.length > 0;
+        const slotId =
+          existing.slotReservationId ||
+          buildSlotReservationId(
+            existing.preferredDate,
+            existing.preferredSlot,
+            existing.id,
+            hasConfiguredFixedSlots
+          );
+        if (slotReservations.some((sr) => sr.id === slotId)) {
+          batch.delete(doc(db, 'slot_reservations', slotId));
+        }
+        const historyId = createEntityId('hist');
+        batch.set(doc(db, 'status_history', historyId), {
+          id: historyId,
+          entityType: 'booking',
+          entityId: id,
+          entityRef: existing.bookingRef,
+          previousStatus: existing.bookingStatus,
+          newStatus: 'Deleted',
+          changedBy: currentUser.email || 'owner',
+          createdAt: now,
+        });
       }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `bookings/${id}`);
     }
   };
 
+  // Save public StudioConfig & sync normalized services + available_slots collections
   const saveStudioConfig = async (updates: Partial<Omit<StudioPublicConfig, 'id'>>): Promise<void> => {
+    if (!firebaseOwnerVerified) {
+      throw new Error('Owner authentication required to save studio setup.');
+    }
     const now = new Date().toISOString();
     const nextConfig: StudioPublicConfig = {
-      ...studioConfig,
-      ...updates,
       id: 'public',
       whatsappNumber: (updates.whatsappNumber ?? studioConfig.whatsappNumber).slice(0, 24),
       upiId: (updates.upiId ?? studioConfig.upiId).slice(0, 120),
       paymentQrDataUrl: (updates.paymentQrDataUrl ?? studioConfig.paymentQrDataUrl).slice(0, 250000),
+      paymentQrStoragePath: (updates.paymentQrStoragePath ?? studioConfig.paymentQrStoragePath ?? '').slice(0, 300),
       paymentInstructions: (updates.paymentInstructions ?? studioConfig.paymentInstructions).slice(0, 1000),
       availableSlots: (updates.availableSlots ?? studioConfig.availableSlots).slice(0, 24),
       serviceRates: (updates.serviceRates ?? studioConfig.serviceRates).slice(0, 30),
       updatedAt: now,
     };
 
-    setStudioConfig(nextConfig);
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'studio_config', 'public'), nextConfig);
 
-    if (firebaseOwnerVerified) {
-      try {
-        await setDoc(doc(db, 'studio_config', 'public'), nextConfig);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, 'studio_config/public');
-      }
+      // Sync normalized available_slots collection
+      const targetSlotIds = new Set<string>();
+      nextConfig.availableSlots.forEach((label, idx) => {
+        const slotId = `slot_${normalizeSlotKey(label)}`.slice(0, 80);
+        targetSlotIds.add(slotId);
+        const existingSlot = availableSlots.find((s) => s.id === slotId);
+        batch.set(doc(db, 'available_slots', slotId), {
+          id: slotId,
+          label: label.slice(0, 80),
+          isActive: true,
+          order: idx,
+          createdAt: existingSlot?.createdAt || now,
+          updatedAt: now,
+        });
+      });
+      availableSlots.forEach((oldSlot) => {
+        if (!targetSlotIds.has(oldSlot.id)) {
+          batch.delete(doc(db, 'available_slots', oldSlot.id));
+        }
+      });
+
+      // Sync normalized services collection for configured rates
+      nextConfig.serviceRates.forEach((rate, idx) => {
+        const existingService = services.find((s) => s.id === rate.id);
+        batch.set(doc(db, 'services', rate.id), {
+          id: rate.id,
+          title: rate.title.slice(0, 160),
+          category: existingService?.category || 'general',
+          priceInr: rate.priceInr,
+          advancePercent: 50,
+          turnaround: rate.turnaround.slice(0, 64),
+          isActive: true,
+          order: idx,
+          createdAt: existingService?.createdAt || now,
+          updatedAt: now,
+        });
+      });
+
+      await batch.commit();
+      setStudioConfig(nextConfig);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'studio_config/public');
     }
   };
 
-  // Notification management
+  // Notifications
   const markNotificationRead = (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
   };
+  const clearNotifications = () => setNotifications([]);
+  const clearPushAlerts = () => setPushAlerts([]);
 
-  const clearNotifications = () => {
-    setNotifications([]);
-  };
-
-  const clearPushAlerts = () => {
-    setPushAlerts([]);
-  };
-
-  // Admin Auth
-  const loginAdmin = (email: string, pass: string, pin?: string) => {
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPass = pass.trim();
-
-    const isHarsha =
-      cleanEmail === 'unknowneditor910@gmail.com' ||
-      cleanEmail === 'kosanasreeharsha44@gmail.com';
-    const isAdmin = cleanEmail === 'admin@drishya.studio';
-    const isTeam = cleanEmail === 'team@drishya.studio';
-
-    const isValidPass =
-      cleanPass === 'Harsha@Drishya2026!' ||
-      cleanPass === 'drishya2026' ||
-      cleanPass === 'editor123';
-
-    if ((isHarsha || isAdmin || isTeam) && isValidPass) {
-      if (settings.enableTwoFactor && pin !== undefined) {
-        if (pin.trim() !== '123456' && pin.trim() !== '2026') {
-          return { success: false, error: 'Invalid 2FA code. (Hint: Try 123456 or 2026)' };
-        }
-      }
-
-      const assignedRole = isHarsha ? 'owner' : isAdmin ? 'admin' : 'team';
-      setCurrentUser({
-        id: isHarsha ? 'user-harsha-owner' : isAdmin ? 'user-admin-1' : 'user-team-1',
-        name: isHarsha ? 'Harsha (Owner)' : isAdmin ? 'Studio Admin' : 'Editor (Team)',
-        email: cleanEmail,
-        role: assignedRole,
-      });
-
-      setIsAdminLoggedIn(true);
-      return { success: true };
-    }
-
-    return {
-      success: false,
-      error: 'Invalid credentials. Use demo email: unknowneditor910@gmail.com and password: Harsha@Drishya2026!',
-    };
-  };
-
+  // Google Auth Login
   const loginWithGoogle = async () => {
     try {
       setAuthError(null);
       const result = await signInWithPopup(auth, googleAuthProvider);
       const user = result.user;
       const email = user.email || '';
-      const isHarsha = isStudioOwnerEmail(email) && user.emailVerified;
+      const isVerified = Boolean(user.emailVerified);
+      let isAuthorized = isVerified && isStudioOwnerEmail(email);
 
-      if (!isHarsha) {
+      if (!isAuthorized && isVerified) {
+        const snap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
+        if (snap && snap.exists() && snap.data().active === true) {
+          isAuthorized = true;
+        }
+      }
+
+      if (!isAuthorized) {
         setFirebaseOwnerVerified(false);
-        setIsAdminLoggedIn(false);
-        const msg = `Access restricted: "${email || 'This account'}" is not an authorized Drishya owner account.`;
+        clearOwnerState();
+        const msg = `Access restricted: "${email || 'This account'}" is not an authorized Drishya administrator.`;
         setAuthError(msg);
         await auth.signOut().catch(() => {});
         return { success: false, error: msg };
       }
 
-      setCurrentUser({
-        id: user.uid,
-        name: user.displayName || 'Harsha (Owner)',
-        email,
-        role: 'owner',
-      });
-      setFirebaseOwnerVerified(true);
-      setIsAdminLoggedIn(true);
       return { success: true };
     } catch (err) {
-      console.error('Firebase Google sign-in failed:', err);
       const msg = err instanceof Error ? err.message : 'Google sign-in failed';
       setAuthError(msg);
-      return {
-        success: false,
-        error: msg,
-      };
+      return { success: false, error: msg };
     }
   };
 
-  const logoutAdmin = () => {
-    setIsAdminLoggedIn(false);
+  const logoutAdmin = async () => {
     setFirebaseOwnerVerified(false);
     setAuthError(null);
-    auth.signOut().catch(() => {});
+    clearOwnerState();
+    await auth.signOut().catch(() => {});
   };
 
-  const resetAllDataToDefault = () => {
-    setSettings(INITIAL_SETTINGS);
-    setProjects([]);
-    setInquiries([]);
-    setIdeas([]);
-    setPortfolio([]);
-    setReviews([]);
-    setTeamMembers(INITIAL_TEAM);
-    setNotifications([]);
-    setPushAlerts([]);
-  };
+  // Emit subtle in-session alert when new inquiry or booking arrives while owner is logged in
+  useEffect(() => {
+    if (firebaseOwnerVerified && bookings.some((b) => b.bookingStatus === 'Pending Verification')) {
+      const pending = bookings.filter((b) => b.bookingStatus === 'Pending Verification').length;
+      if (pending > 0 && pushAlerts.length === 0) {
+        emitPushAlert('new_booking', 'Pending Bookings', `${pending} booking(s) awaiting verification.`);
+      }
+    }
+  }, [firebaseOwnerVerified, bookings.length]);
 
   return (
     <StudioContext.Provider
       value={{
         settings,
+        privateConfig,
         updateSettings,
+        savePrivateConfig,
         deliveryStats,
         currentUser,
-        setCurrentUserRole,
-        teamMembers,
-        addTeamMember,
-        deleteTeamMember,
+        adminUsers,
+        customers,
+        services,
+        availableSlots,
+        slotReservations,
+        paymentRecords,
+        paymentVerifications,
+        portfolioMedia,
+        statusHistory,
+        saveAdminUser,
+        deleteAdminUser,
+        updateCustomerNotes,
         projects,
         addProject,
         updateProject,
@@ -1660,7 +2358,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toggleProjectTask,
         addProjectTask,
         deleteProjectTask,
-        assignProjectMember,
         inquiries,
         submitInquiry,
         updateInquiryStatus,
@@ -1681,13 +2378,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deletePortfolioItem,
         movePortfolioItem,
         faqs,
-        addFaq,
-        updateFaq,
-        deleteFaq,
         bookings,
         studioConfig,
         submitBooking,
+        submitBookingPaymentReference,
         updateBooking,
+        verifyPaymentSubmission,
         deleteBooking,
         saveStudioConfig,
         notifications,
@@ -1698,11 +2394,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isAuthReady,
         firebaseOwnerVerified,
         authError,
-        isAdminLoggedIn,
-        loginAdmin,
+        dbError,
+        isAdminLoggedIn: firebaseOwnerVerified,
         loginWithGoogle,
         logoutAdmin,
-        resetAllDataToDefault,
         activeReviewProjectId,
         setActiveReviewProjectId,
       }}

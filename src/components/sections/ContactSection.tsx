@@ -45,8 +45,9 @@ export const ContactSection: React.FC = () => {
     'Hi Harsha, I explored the Drishya Virtual Studio and would like to ask about an editing project.'
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
 
     const rateCheck = checkRateLimit(lastSubmissionTime, 15000);
     if (!rateCheck.allowed) {
@@ -68,8 +69,8 @@ export const ContactSection: React.FC = () => {
     setErrors({});
     setIsSubmitting(true);
 
-    setTimeout(() => {
-      const res = submitInquiry({
+    try {
+      const res = await submitInquiry({
         name: formData.name.trim(),
         email: formData.email.trim(),
         phone: formData.phone.trim() || undefined,
@@ -79,7 +80,11 @@ export const ContactSection: React.FC = () => {
         referenceLink: formData.referenceLink.trim() || undefined,
       });
 
-      setIsSubmitting(false);
+      if (!res.success || !res.inquiry) {
+        setErrors({ form: res.error || 'Could not submit your query. Please try again.' });
+        return;
+      }
+
       setLastSubmissionTime(Date.now());
       setSubmittedInquiry(res.inquiry);
       setFormData({
@@ -92,7 +97,9 @@ export const ContactSection: React.FC = () => {
         referenceLink: '',
       });
       setCaptchaToken('');
-    }, 450);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (

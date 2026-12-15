@@ -1,0 +1,46 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isStudioOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'unknowneditor910@gmail.com'
+          || request.auth.token.email == 'kosanasreeharsha44@gmail.com'
+        );
+    }
+
+    // Public read for published portfolio videos & thumbnails; strict owner-only write with size/MIME guard
+    match /portfolio/videos/{fileName} {
+      allow read: if true;
+      allow write: if isStudioOwner()
+        && request.resource != null
+        && request.resource.size <= 105 * 1024 * 1024
+        && request.resource.contentType.matches('video/(mp4|webm|quicktime)');
+      allow delete: if isStudioOwner();
+    }
+
+    match /portfolio/thumbnails/{fileName} {
+      allow read: if true;
+      allow write: if isStudioOwner()
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+      allow delete: if isStudioOwner();
+    }
+
+    // Studio Payment QR images: public read for booking advance payment; owner-only write & delete
+    match /studio/qr/{fileName} {
+      allow read: if true;
+      allow write: if isStudioOwner()
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+      allow delete: if isStudioOwner();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -44,6 +44,56 @@ export interface BookingFormInput {
   paymentReference?: string;
 }
 
+export function isPastIsoDate(isoDate: string, todayIso?: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+  const referenceToday = todayIso || new Date().toISOString().split('T')[0];
+  return isoDate < referenceToday;
+}
+
+export function normalizeSlotKey(slotLabel: string): string {
+  const cleaned = slotLabel
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned.slice(0, 64) || 'slot';
+}
+
+/**
+ * Deterministic ID for PII-free slot reservation locks.
+ * Exclusive slots lock by (date + slotKey) across all clients so double-booking is rejected atomically.
+ * Open "Flexible / Async Brief" requests include the unique bookingId so multiple async clients can still submit.
+ */
+export function buildSlotReservationId(
+  preferredDate: string,
+  preferredSlot: string,
+  bookingId: string,
+  hasConfiguredFixedSlots: boolean
+): string {
+  const dateCompact = preferredDate.replace(/[^0-9]/g, '').slice(0, 8) || '00000000';
+  const slotKey = normalizeSlotKey(preferredSlot);
+  const isFlexibleAsync = !hasConfiguredFixedSlots && slotKey.startsWith('flexible');
+  if (isFlexibleAsync) {
+    return `slot_${dateCompact}_${slotKey}_${bookingId.replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 120);
+  }
+  return `slot_${dateCompact}_${slotKey}`.slice(0, 120);
+}
+
+export function isSlotReservedOnDate(
+  reservations: { preferredDate: string; slotKey: string; preferredSlot: string; status: string }[],
+  preferredDate: string,
+  slotLabel: string
+): boolean {
+  const candidateKey = normalizeSlotKey(slotLabel);
+  if (candidateKey.startsWith('flexible')) return false;
+  return reservations.some(
+    (r) =>
+      r.preferredDate === preferredDate &&
+      (r.status === 'RESERVED' || r.status === 'CONFIRMED') &&
+      (r.slotKey === candidateKey || normalizeSlotKey(r.preferredSlot) === candidateKey)
+  );
+}
+
 export function validateBookingInput(input: BookingFormInput): {
   isValid: boolean;
   errors: Record<string, string>;
@@ -54,25 +104,34 @@ export function validateBookingInput(input: BookingFormInput): {
     errors.service = 'Please select a creative service.';
   }
 
-  if (!input.clientName || input.clientName.trim().length < 2) {
-    errors.clientName = 'Please enter your full name (at least 2 characters).';
+  if (!input.clientName || input.clientName.trim().length < 2 || input.clientName.trim().length > 120) {
+    errors.clientName = 'Please enter your full name (2 to 120 characters).';
   }
 
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!input.clientEmail || !emailRegex.test(input.clientEmail.trim())) {
+  if (!input.clientEmail || !emailRegex.test(input.clientEmail.trim()) || input.clientEmail.trim().length > 160) {
     errors.clientEmail = 'Please enter a valid email address.';
   }
 
   if (!input.preferredDate || !/^\d{4}-\d{2}-\d{2}$/.test(input.preferredDate)) {
     errors.preferredDate = 'Please choose a preferred date.';
+  } else if (isPastIsoDate(input.preferredDate)) {
+    errors.preferredDate = 'Please choose today or an upcoming date.';
   }
 
-  if (!input.preferredSlot || input.preferredSlot.trim().length < 2) {
+  if (!input.preferredSlot || input.preferredSlot.trim().length < 2 || input.preferredSlot.trim().length > 80) {
     errors.preferredSlot = 'Please choose a time slot or enter a preferred time window.';
   }
 
-  if (!input.projectDetails || input.projectDetails.trim().length < 10) {
-    errors.projectDetails = 'Please describe your project scope (at least 10 characters).';
+  if (!input.projectDetails || input.projectDetails.trim().length < 10 || input.projectDetails.trim().length > 3000) {
+    errors.projectDetails = 'Please describe your project scope (10 to 3000 characters).';
+  }
+
+  if (input.paymentReference && input.paymentReference.trim().length > 0) {
+    const cleanUtr = input.paymentReference.trim();
+    if (cleanUtr.length < 6 || cleanUtr.length > 120 || !/^[a-zA-Z0-9 _\-/.]+$/.test(cleanUtr)) {
+      errors.paymentReference = 'Enter a valid UTR / transaction reference (6–120 alphanumeric characters).';
+    }
   }
 
   if (input.referenceLink && input.referenceLink.trim().length > 0) {

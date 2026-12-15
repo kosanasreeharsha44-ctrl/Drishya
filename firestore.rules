@@ -18,7 +18,7 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isOwner() {
+    function isBootstrappedOwner() {
       return isSignedIn()
         && request.auth.token.email_verified == true
         && (
@@ -27,8 +27,228 @@ service cloud.firestore {
         );
     }
 
+    function isActiveAdminRecord() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    function isOwner() {
+      return isBootstrappedOwner() || isActiveAdminRecord();
+    }
+
     function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['id', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 120
+        && data.role in ['owner', 'admin']
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'totalBookings', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'email',
+          'phone',
+          'instagramHandle',
+          'lastBookingId',
+          'lastBookingRef',
+          'totalBookings',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('instagramHandle' in data) || (data.instagramHandle is string && data.instagramHandle.size() <= 80))
+        && (!('lastBookingId' in data) || isValidId(data.lastBookingId))
+        && (!('lastBookingRef' in data) || (data.lastBookingRef is string && data.lastBookingRef.size() <= 32))
+        && data.totalBookings is number && data.totalBookings >= 0 && data.totalBookings <= 10000
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000))
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStudioService(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'advancePercent', 'isActive', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'category',
+          'appName',
+          'description',
+          'priceInr',
+          'advancePercent',
+          'turnaround',
+          'isActive',
+          'order',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.category in ['video_editing', 'photo_editing', 'creative_vfx', 'mobile_editing', 'general']
+        && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && (!('priceInr' in data) || data.priceInr == null || (data.priceInr is number && data.priceInr >= 0 && data.priceInr <= 10000000))
+        && data.advancePercent is number && data.advancePercent >= 0 && data.advancePercent <= 100
+        && (!('turnaround' in data) || (data.turnaround is string && data.turnaround.size() <= 64))
+        && data.isActive is bool
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidAvailableSlot(data) {
+      return data.keys().hasAll(['id', 'label', 'isActive', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'dayWindow', 'isActive', 'order', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.label is string && data.label.size() > 0 && data.label.size() <= 80
+        && (!('dayWindow' in data) || (data.dayWindow is string && data.dayWindow.size() <= 64))
+        && data.isActive is bool
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSlotReservation(data) {
+      return data.keys().hasAll(['id', 'preferredDate', 'slotKey', 'preferredSlot', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'preferredDate', 'slotKey', 'preferredSlot', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.preferredDate is string && data.preferredDate.size() > 0 && data.preferredDate.size() <= 32
+        && data.slotKey is string && data.slotKey.size() > 0 && data.slotKey.size() <= 80
+        && data.preferredSlot is string && data.preferredSlot.size() > 0 && data.preferredSlot.size() <= 80
+        && data.status in ['RESERVED', 'CONFIRMED']
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['id', 'bookingId', 'bookingRef', 'paidAmountInr', 'paymentStatus', 'paymentMethod', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'bookingId',
+          'bookingRef',
+          'totalAmountInr',
+          'advanceAmountInr',
+          'remainingAmountInr',
+          'paidAmountInr',
+          'paymentStatus',
+          'paymentMethod',
+          'paymentReference',
+          'submittedAt',
+          'verifiedAt',
+          'verifiedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.bookingId)
+        && data.bookingRef is string && data.bookingRef.size() > 0 && data.bookingRef.size() <= 32
+        && (!('totalAmountInr' in data) || data.totalAmountInr == null || (data.totalAmountInr is number && data.totalAmountInr >= 0 && data.totalAmountInr <= 10000000))
+        && (!('advanceAmountInr' in data) || data.advanceAmountInr == null || (data.advanceAmountInr is number && data.advanceAmountInr >= 0 && data.advanceAmountInr <= 10000000))
+        && (!('remainingAmountInr' in data) || data.remainingAmountInr == null || (data.remainingAmountInr is number && data.remainingAmountInr >= 0 && data.remainingAmountInr <= 10000000))
+        && data.paidAmountInr is number && data.paidAmountInr >= 0 && data.paidAmountInr <= 10000000
+        && data.paymentStatus in ['Pending Verification', 'Advance Verified', 'Paid in Full', 'Not Paid Yet']
+        && data.paymentMethod in ['UPI', 'QR', 'Bank Transfer', 'Pending']
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120))
+        && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64))
+        && (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 64))
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 160))
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPaymentVerification(data) {
+      return data.keys().hasAll(['id', 'bookingId', 'bookingRef', 'submittedUtr', 'verificationStatus', 'verifiedBy', 'submittedAt', 'verifiedAt', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'bookingId',
+          'bookingRef',
+          'paymentRecordId',
+          'submittedUtr',
+          'verificationStatus',
+          'verifiedBy',
+          'notes',
+          'submittedAt',
+          'verifiedAt',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.bookingId)
+        && data.bookingRef is string && data.bookingRef.size() > 0 && data.bookingRef.size() <= 32
+        && (!('paymentRecordId' in data) || isValidId(data.paymentRecordId))
+        && data.submittedUtr is string && data.submittedUtr.size() >= 6 && data.submittedUtr.size() <= 120
+        && data.verificationStatus in ['Pending', 'Verified', 'Rejected']
+        && data.verifiedBy is string && data.verifiedBy.size() <= 160
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.submittedAt is string && data.submittedAt.size() > 0 && data.submittedAt.size() <= 64
+        && data.verifiedAt is string && data.verifiedAt.size() <= 64
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidPortfolioMedia(data) {
+      return data.keys().hasAll(['id', 'kind', 'storagePath', 'downloadUrl', 'mimeType', 'sizeBytes', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'portfolioId',
+          'kind',
+          'storagePath',
+          'downloadUrl',
+          'mimeType',
+          'sizeBytes',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && (!('portfolioId' in data) || isValidId(data.portfolioId))
+        && data.kind in ['video', 'thumbnail', 'poster', 'studio_qr']
+        && data.storagePath is string && data.storagePath.size() > 0 && data.storagePath.size() <= 300
+        && data.downloadUrl is string && data.downloadUrl.size() > 0 && data.downloadUrl.size() <= 2048
+        && data.mimeType is string && data.mimeType.size() > 0 && data.mimeType.size() <= 80
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 150000000
+        && data.isPublic is bool
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStatusHistory(data) {
+      return data.keys().hasAll(['id', 'entityType', 'entityId', 'previousStatus', 'newStatus', 'changedBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'entityType',
+          'entityId',
+          'entityRef',
+          'previousStatus',
+          'newStatus',
+          'changedBy',
+          'note',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.entityType in ['booking', 'payment', 'project', 'inquiry', 'concept']
+        && isValidId(data.entityId)
+        && (!('entityRef' in data) || (data.entityRef is string && data.entityRef.size() <= 64))
+        && data.previousStatus is string && data.previousStatus.size() <= 64
+        && data.newStatus is string && data.newStatus.size() > 0 && data.newStatus.size() <= 64
+        && data.changedBy is string && data.changedBy.size() > 0 && data.changedBy.size() <= 160
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
     }
 
     function isValidInquiry(data) {
@@ -65,7 +285,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'projectId', 'clientName', 'rating', 'comment', 'isApproved', 'createdAt'])
         && data.keys().hasOnly(['id', 'projectId', 'projectTitle', 'clientName', 'rating', 'comment', 'service', 'isApproved', 'createdAt'])
         && isValidId(data.id)
-        && data.projectId is string && data.projectId.size() > 0 && data.projectId.size() <= 64
+        && data.projectId is string && data.projectId.size() > 0 && data.projectId.size() <= 128
         && (!('projectTitle' in data) || (data.projectTitle is string && data.projectTitle.size() <= 160))
         && data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 120
         && data.rating is number && data.rating >= 1 && data.rating <= 5
@@ -150,6 +370,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id',
           'bookingRef',
+          'customerId',
+          'slotReservationId',
+          'paymentRecordId',
           'serviceId',
           'serviceTitle',
           'appName',
@@ -167,11 +390,18 @@ service cloud.firestore {
           'paymentStatus',
           'paymentReference',
           'bookingStatus',
+          'canonicalStatus',
+          'verifiedAt',
+          'verifiedBy',
+          'adminNotes',
           'createdAt',
           'updatedAt'
         ])
         && isValidId(data.id)
         && data.bookingRef is string && data.bookingRef.size() > 0 && data.bookingRef.size() <= 32
+        && (!('customerId' in data) || isValidId(data.customerId))
+        && (!('slotReservationId' in data) || isValidId(data.slotReservationId))
+        && (!('paymentRecordId' in data) || isValidId(data.paymentRecordId))
         && data.serviceId is string && data.serviceId.size() > 0 && data.serviceId.size() <= 64
         && data.serviceTitle is string && data.serviceTitle.size() > 0 && data.serviceTitle.size() <= 160
         && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
@@ -189,6 +419,10 @@ service cloud.firestore {
         && data.paymentStatus in ['Pending Verification', 'Advance Verified', 'Paid in Full', 'Not Paid Yet']
         && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120))
         && data.bookingStatus in ['Pending Verification', 'Confirmed', 'In Progress', 'Completed', 'Cancelled']
+        && (!('canonicalStatus' in data) || data.canonicalStatus in ['PENDING', 'PAYMENT PENDING', 'PAID', 'CONFIRMED', 'IN PROGRESS', 'COMPLETED', 'CANCELLED'])
+        && (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 64))
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 160))
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000))
         && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
         && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
@@ -200,15 +434,20 @@ service cloud.firestore {
           'whatsappNumber',
           'upiId',
           'paymentQrDataUrl',
+          'paymentQrStoragePath',
           'paymentInstructions',
           'availableSlots',
           'serviceRates',
+          'contactEmail',
+          'instagramHandle',
+          'autoReplyTemplate',
           'updatedAt'
         ])
         && isValidId(data.id)
         && (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 24))
         && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
         && (!('paymentQrDataUrl' in data) || (data.paymentQrDataUrl is string && data.paymentQrDataUrl.size() <= 250000))
+        && (!('paymentQrStoragePath' in data) || (data.paymentQrStoragePath is string && data.paymentQrStoragePath.size() <= 300))
         && (!('paymentInstructions' in data) || (data.paymentInstructions is string && data.paymentInstructions.size() <= 1000))
         && (!('availableSlots' in data) || (
           data.availableSlots is list
@@ -220,87 +459,227 @@ service cloud.firestore {
           && data.serviceRates.size() <= 30
           && (data.serviceRates.size() == 0 || data.serviceRates[0] is map)
         ))
+        && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160))
+        && (!('instagramHandle' in data) || (data.instagramHandle is string && data.instagramHandle.size() <= 80))
+        && (!('autoReplyTemplate' in data) || (data.autoReplyTemplate is string && data.autoReplyTemplate.size() <= 2000))
         && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
     }
 
-    // Inquiries: public can submit with status 'New'; owner can read/update/delete
-    match /inquiries/{inquiryId} {
-      allow create: if isValidId(inquiryId)
-        && isValidInquiry(incoming())
-        && incoming().id == inquiryId
-        && incoming().status == 'New';
-      allow get: if isValidId(inquiryId) && isOwner();
+    // 1. Admin Users: bootstrapped owner manages admin roster; verified admin can read own record
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isBootstrappedOwner() || (isSignedIn() && request.auth.token.email_verified == true && request.auth.uid == adminId));
       allow list: if isOwner();
-      allow update: if isOwner()
-        && isValidId(inquiryId)
-        && isValidInquiry(incoming())
+      allow create: if isBootstrappedOwner()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && incoming().id == adminId;
+      allow update: if isBootstrappedOwner()
+        && isValidId(adminId)
+        && isValidAdminUser(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'details', 'deadline']);
-      allow delete: if isValidId(inquiryId) && isOwner();
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'active', 'updatedAt']);
+      allow delete: if isValidId(adminId) && isBootstrappedOwner() && adminId != request.auth.uid;
     }
 
-    // Creative Concepts: public can submit with status 'New' and consent true; owner can read/update/delete
-    match /creative_concepts/{conceptId} {
-      allow create: if isValidId(conceptId)
-        && isValidCreativeConcept(incoming())
-        && incoming().id == conceptId
-        && incoming().status == 'New'
-        && incoming().consent == true;
-      allow get: if isValidId(conceptId) && isOwner();
+    // 2. Customer Profiles: strictly isolated to owner reads/updates; atomic creation allowed with new booking
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isOwner();
       allow list: if isOwner();
+      allow create: if isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().id == customerId
+        && (
+          isOwner()
+          || (
+            incoming().totalBookings == 1
+            && 'lastBookingId' in incoming()
+            && existsAfter(/databases/$(database)/documents/bookings/$(incoming().lastBookingId))
+          )
+        );
       allow update: if isOwner()
-        && isValidId(conceptId)
-        && isValidCreativeConcept(incoming())
-        && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'category', 'fileUrl']);
-      allow delete: if isValidId(conceptId) && isOwner();
-    }
-
-    // Customer Reviews: public reads approved only; clients create unapproved; owner moderates
-    match /reviews/{reviewId} {
-      allow get: if isValidId(reviewId) && ((resource != null && existing().isApproved == true) || isOwner());
-      allow list: if resource.data.isApproved == true || isOwner();
-      allow create: if isValidId(reviewId)
-        && isValidReview(incoming())
-        && incoming().id == reviewId
-        && incoming().isApproved == false;
-      allow update: if isOwner()
-        && isValidId(reviewId)
-        && isValidReview(incoming())
-        && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['isApproved', 'clientName', 'comment', 'service']);
-      allow delete: if isValidId(reviewId) && isOwner();
-    }
-
-    // Studio Projects: owner only
-    match /projects/{projectId} {
-      allow get: if isValidId(projectId) && isOwner();
-      allow list: if isOwner();
-      allow create: if isOwner() && isValidId(projectId) && isValidProject(incoming()) && incoming().id == projectId;
-      allow update: if isOwner()
-        && isValidId(projectId)
-        && isValidProject(incoming())
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'clientName',
-          'clientContact',
-          'service',
-          'title',
-          'description',
-          'startDate',
-          'deadline',
-          'deliveredDate',
-          'status',
-          'progressPercent'
+          'name',
+          'email',
+          'phone',
+          'instagramHandle',
+          'lastBookingId',
+          'lastBookingRef',
+          'totalBookings',
+          'notes',
+          'updatedAt'
         ]);
-      allow delete: if isValidId(projectId) && isOwner();
+      allow delete: if isValidId(customerId) && isOwner();
     }
 
-    // Portfolio Showcase: public reads visible items only; owner manages CRUD
+    // 3. Services: public reads active services; owner manages CRUD
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && ((resource != null && existing().isActive == true) || isOwner());
+      allow list: if resource.data.isActive == true || isOwner();
+      allow create: if isOwner()
+        && isValidId(serviceId)
+        && isValidStudioService(incoming())
+        && incoming().id == serviceId;
+      allow update: if isOwner()
+        && isValidId(serviceId)
+        && isValidStudioService(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'category',
+          'appName',
+          'description',
+          'priceInr',
+          'advancePercent',
+          'turnaround',
+          'isActive',
+          'order',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(serviceId) && isOwner();
+    }
+
+    // 4. Available Time Slots: public reads active slots; owner manages CRUD
+    match /available_slots/{slotId} {
+      allow get: if isValidId(slotId) && ((resource != null && existing().isActive == true) || isOwner());
+      allow list: if resource.data.isActive == true || isOwner();
+      allow create: if isOwner()
+        && isValidId(slotId)
+        && isValidAvailableSlot(incoming())
+        && incoming().id == slotId;
+      allow update: if isOwner()
+        && isValidId(slotId)
+        && isValidAvailableSlot(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'dayWindow', 'isActive', 'order', 'updatedAt']);
+      allow delete: if isValidId(slotId) && isOwner();
+    }
+
+    // 5. Slot Reservations (Zero-PII Atomic Lock): prevents concurrent double-booking without exposing customer data
+    match /slot_reservations/{reservationId} {
+      allow get: if isValidId(reservationId);
+      allow list: if resource.data.status in ['RESERVED', 'CONFIRMED'] || isOwner();
+      allow create: if isValidId(reservationId)
+        && isValidSlotReservation(incoming())
+        && incoming().id == reservationId
+        && incoming().status == 'RESERVED';
+      allow update: if isOwner()
+        && isValidId(reservationId)
+        && isValidSlotReservation(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(reservationId) && isOwner();
+    }
+
+    // 6. Client Bookings & 50% Advance Payment Records: public creates pending booking atomically with slot lock
+    match /bookings/{bookingId} {
+      allow create: if isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == bookingId
+        && incoming().bookingStatus == 'Pending Verification'
+        && incoming().paymentStatus in ['Pending Verification', 'Not Paid Yet']
+        && (!('verifiedAt' in incoming()) || incoming().verifiedAt == '')
+        && (!('verifiedBy' in incoming()) || incoming().verifiedBy == '')
+        && (!('slotReservationId' in incoming()) || existsAfter(/databases/$(database)/documents/slot_reservations/$(incoming().slotReservationId)));
+      allow get: if isValidId(bookingId) && isOwner();
+      allow list: if isOwner();
+      allow update: if isOwner()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingStatus',
+          'paymentStatus',
+          'paymentReference',
+          'totalPriceInr',
+          'advanceAmountInr',
+          'remainingAmountInr',
+          'canonicalStatus',
+          'verifiedAt',
+          'verifiedBy',
+          'adminNotes',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(bookingId) && isOwner();
+    }
+
+    // 7. Payment Records: strictly owner-only read/update/delete; public creates unpaid/pending record atomically with booking
+    match /payment_records/{paymentId} {
+      allow get: if isValidId(paymentId) && isOwner();
+      allow list: if isOwner();
+      allow create: if isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().id == paymentId
+        && (
+          isOwner()
+          || (
+            incoming().paymentStatus in ['Not Paid Yet', 'Pending Verification']
+            && incoming().paidAmountInr == 0
+            && (!('verifiedAt' in incoming()) || incoming().verifiedAt == '')
+            && (!('verifiedBy' in incoming()) || incoming().verifiedBy == '')
+            && existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId))
+          )
+        );
+      allow update: if isOwner()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().id == existing().id
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalAmountInr',
+          'advanceAmountInr',
+          'remainingAmountInr',
+          'paidAmountInr',
+          'paymentStatus',
+          'paymentMethod',
+          'paymentReference',
+          'submittedAt',
+          'verifiedAt',
+          'verifiedBy',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(paymentId) && isOwner();
+    }
+
+    // 8. Payment Verification Requests: clients submit UTR proof for an existing/created booking; only owner reads & verifies
+    match /payment_verifications/{verificationId} {
+      allow get: if isValidId(verificationId) && isOwner();
+      allow list: if isOwner();
+      allow create: if isValidId(verificationId)
+        && isValidPaymentVerification(incoming())
+        && incoming().id == verificationId
+        && incoming().verificationStatus == 'Pending'
+        && incoming().verifiedBy == ''
+        && incoming().verifiedAt == ''
+        && (
+          exists(/databases/$(database)/documents/bookings/$(incoming().bookingId))
+          || existsAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId))
+        );
+      allow update: if isOwner()
+        && isValidId(verificationId)
+        && isValidPaymentVerification(incoming())
+        && incoming().id == existing().id
+        && incoming().bookingId == existing().bookingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'verificationStatus',
+          'verifiedBy',
+          'notes',
+          'verifiedAt'
+        ]);
+      allow delete: if isValidId(verificationId) && isOwner();
+    }
+
+    // 9. Portfolio Showcase: public reads visible items only; owner manages CRUD
     match /portfolio/{portfolioId} {
       allow get: if isValidId(portfolioId) && ((resource != null && existing().isVisible == true) || isOwner());
       allow list: if resource.data.isVisible == true || isOwner();
@@ -333,33 +712,64 @@ service cloud.firestore {
       allow delete: if isValidId(portfolioId) && isOwner();
     }
 
-    // Client Bookings & 50% Advance Payment Records: public creates pending booking; owner reads & verifies
-    match /bookings/{bookingId} {
-      allow create: if isValidId(bookingId)
-        && isValidBooking(incoming())
-        && incoming().id == bookingId
-        && incoming().bookingStatus == 'Pending Verification'
-        && incoming().paymentStatus in ['Pending Verification', 'Not Paid Yet'];
-      allow get: if isValidId(bookingId) && isOwner();
-      allow list: if isOwner();
+    // 10. Portfolio Media Assets: public reads marked-public assets; owner manages uploads & cleanup
+    match /portfolio_media/{mediaId} {
+      allow get: if isValidId(mediaId) && ((resource != null && existing().isPublic == true) || isOwner());
+      allow list: if resource.data.isPublic == true || isOwner();
+      allow create: if isOwner()
+        && isValidId(mediaId)
+        && isValidPortfolioMedia(incoming())
+        && incoming().id == mediaId;
       allow update: if isOwner()
-        && isValidId(bookingId)
-        && isValidBooking(incoming())
+        && isValidId(mediaId)
+        && isValidPortfolioMedia(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'bookingStatus',
-          'paymentStatus',
-          'paymentReference',
-          'totalPriceInr',
-          'advanceAmountInr',
-          'remainingAmountInr',
+          'portfolioId',
+          'isPublic',
+          'downloadUrl',
           'updatedAt'
         ]);
-      allow delete: if isValidId(bookingId) && isOwner();
+      allow delete: if isValidId(mediaId) && isOwner();
     }
 
-    // Studio Public Configuration (Rates, Slots, WhatsApp, QR/UPI): public gets 'public' doc; owner edits
+    // 11. Inquiries: public can submit with status 'New'; owner can read/update/delete
+    match /inquiries/{inquiryId} {
+      allow create: if isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().id == inquiryId
+        && incoming().status == 'New';
+      allow get: if isValidId(inquiryId) && isOwner();
+      allow list: if isOwner();
+      allow update: if isOwner()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'details', 'deadline']);
+      allow delete: if isValidId(inquiryId) && isOwner();
+    }
+
+    // 12. Status History Audit Trail: immutable append-only log (never editable)
+    match /status_history/{historyId} {
+      allow get: if isValidId(historyId) && isOwner();
+      allow list: if isOwner();
+      allow create: if isValidId(historyId)
+        && isValidStatusHistory(incoming())
+        && incoming().id == historyId
+        && (
+          isOwner()
+          || (
+            incoming().changedBy == 'client'
+            && incoming().newStatus in ['Pending Verification', 'Not Paid Yet', 'New', 'UTR Submitted']
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(historyId) && isOwner();
+    }
+
+    // 13. Studio Configuration: public gets only 'public' doc; owner reads/writes all
     match /studio_config/{configId} {
       allow get: if isValidId(configId) && (configId == 'public' || isOwner());
       allow list: if isOwner();
@@ -375,12 +785,74 @@ service cloud.firestore {
           'whatsappNumber',
           'upiId',
           'paymentQrDataUrl',
+          'paymentQrStoragePath',
           'paymentInstructions',
           'availableSlots',
           'serviceRates',
+          'contactEmail',
+          'instagramHandle',
+          'autoReplyTemplate',
           'updatedAt'
         ]);
       allow delete: if isValidId(configId) && isOwner();
+    }
+
+    // Preserved Legacy Collections: Creative Concepts, Reviews, Projects
+    match /creative_concepts/{conceptId} {
+      allow create: if isValidId(conceptId)
+        && isValidCreativeConcept(incoming())
+        && incoming().id == conceptId
+        && incoming().status == 'New'
+        && incoming().consent == true;
+      allow get: if isValidId(conceptId) && isOwner();
+      allow list: if isOwner();
+      allow update: if isOwner()
+        && isValidId(conceptId)
+        && isValidCreativeConcept(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'category', 'fileUrl']);
+      allow delete: if isValidId(conceptId) && isOwner();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && ((resource != null && existing().isApproved == true) || isOwner());
+      allow list: if resource.data.isApproved == true || isOwner();
+      allow create: if isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == reviewId
+        && incoming().isApproved == false;
+      allow update: if isOwner()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isApproved', 'clientName', 'comment', 'service']);
+      allow delete: if isValidId(reviewId) && isOwner();
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isOwner();
+      allow list: if isOwner();
+      allow create: if isOwner() && isValidId(projectId) && isValidProject(incoming()) && incoming().id == projectId;
+      allow update: if isOwner()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientName',
+          'clientContact',
+          'service',
+          'title',
+          'description',
+          'startDate',
+          'deadline',
+          'deliveredDate',
+          'status',
+          'progressPercent'
+        ]);
+      allow delete: if isValidId(projectId) && isOwner();
     }
   }
 }
