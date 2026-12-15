@@ -1,4 +1,9 @@
-export type ServiceType = 'video_editing' | 'idea_submission' | 'poster_photo_editing';
+export type ServiceType =
+  | 'video_editing'
+  | 'poster_photo_editing'
+  | 'color_grading_vfx'
+  | 'general_query'
+  | 'idea_submission';
 export type Currency = 'INR' | 'USD';
 
 export type UserRole = 'owner' | 'admin' | 'team';
@@ -116,6 +121,8 @@ export interface LiveDeliveryStats {
 }
 
 export type PortfolioCategory = 'all' | 'videos' | 'posters' | 'photo_edits';
+export type PortfolioMediaSourceType = 'upload' | 'youtube' | 'vimeo' | 'instagram' | 'external';
+export type PortfolioAspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
 
 export interface PortfolioItem {
   id: string;
@@ -123,12 +130,18 @@ export interface PortfolioItem {
   title: string;
   category: PortfolioCategory;
   tagline: string;
-  mediaUrl: string; // YouTube embed ID/URL or image URL
+  mediaUrl: string; // Uploaded video URL, external MP4/YouTube/Vimeo/Instagram URL, or poster URL
   thumbnailUrl: string;
   beforeUrl?: string; // For before/after slider
   afterUrl?: string; // For before/after slider
+  instagramUrl?: string; // Optional link to original Instagram post or Reel
+  mediaSourceType?: PortfolioMediaSourceType;
+  aspectRatio?: PortfolioAspectRatio;
+  duration?: string;
   order: number;
   isVisible: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface FAQItem {
@@ -153,7 +166,7 @@ export interface StudioNotification {
   id: string;
   title: string;
   message: string;
-  type: 'inquiry' | 'idea' | 'project' | 'review' | 'system';
+  type: 'inquiry' | 'idea' | 'project' | 'review' | 'system' | 'booking';
   timestamp: string;
   read: boolean;
   emailPreview?: {
@@ -167,6 +180,149 @@ export interface PushNotificationPayload {
   id: string;
   title: string;
   body: string;
-  category: 'new_inquiry' | 'new_idea' | 'project_assigned' | 'deadline_tomorrow' | 'project_completed';
+  category: 'new_inquiry' | 'new_idea' | 'project_assigned' | 'deadline_tomorrow' | 'project_completed' | 'new_booking';
   timestamp: string;
 }
+
+// 3D Virtual Studio & Booking System Types
+export type StudioAppId =
+  | 'capcut'
+  | 'after_effects'
+  | 'davinci_resolve'
+  | 'premiere_pro'
+  | 'photoshop'
+  | 'lightroom'
+  | 'motion_graphics'
+  | 'visual_effects'
+  | 'color_grading'
+  | 'photo_manipulation'
+  | 'thumbnail_creation'
+  | 'social_creatives'
+  | 'trending_edits'
+  | 'snapseed'
+  | 'picsart'
+  | 'lightroom_mobile'
+  | 'capcut_mobile';
+
+export type StudioAppCategory =
+  | 'video_editing'
+  | 'photo_editing'
+  | 'creative_vfx'
+  | 'mobile_editing';
+
+export type BookingStatus =
+  | 'Pending Verification'
+  | 'Confirmed'
+  | 'In Progress'
+  | 'Completed'
+  | 'Cancelled';
+
+export type BookingPaymentStatus =
+  | 'Pending Verification'
+  | 'Advance Verified'
+  | 'Paid in Full'
+  | 'Not Paid Yet';
+
+export interface Booking {
+  id: string;
+  bookingRef: string;
+  serviceId: string;
+  serviceTitle: string;
+  appName?: string;
+  clientName: string;
+  clientEmail: string;
+  clientPhone?: string;
+  clientInstagram?: string;
+  preferredDate: string;
+  preferredSlot: string;
+  projectDetails: string;
+  referenceLink?: string;
+  totalPriceInr: number | null;
+  advanceAmountInr: number | null;
+  remainingAmountInr: number | null;
+  paymentStatus: BookingPaymentStatus;
+  paymentReference?: string;
+  bookingStatus: BookingStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudioServiceRate {
+  id: string;
+  title: string;
+  priceInr: number | null; // null if not yet configured by owner
+  turnaround: string;
+}
+
+export interface StudioPublicConfig {
+  id: 'public';
+  whatsappNumber: string; // Digits with country code; empty if not configured yet
+  upiId: string; // Empty if not configured yet
+  paymentQrDataUrl: string; // Empty if not uploaded yet
+  paymentInstructions: string;
+  availableSlots: string[]; // Owner-configured real slots; empty if none configured yet
+  serviceRates: StudioServiceRate[];
+  updatedAt: string;
+}
+
+// Scalable Future Mobile-App API Contracts (REST/Firestore Adapter Layer)
+export type ApiCanonicalStatus =
+  | 'PENDING'
+  | 'PAYMENT PENDING'
+  | 'PAID'
+  | 'CONFIRMED'
+  | 'IN PROGRESS'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export interface ApiCustomerDTO {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  instagramHandle?: string;
+}
+
+export interface ApiServiceDTO {
+  id: string;
+  title: string;
+  category: StudioAppCategory | 'general';
+  priceInr: number | null;
+  advanceAmountInr: number | null;
+  turnaround: string;
+}
+
+export interface ApiPaymentDTO {
+  bookingId: string;
+  totalAmountInr: number | null;
+  advanceRequiredInr: number | null;
+  remainingBalanceInr: number | null;
+  upiIdConfigured: boolean;
+  qrConfigured: boolean;
+  paymentReference?: string;
+  paymentStatus: BookingPaymentStatus;
+  canonicalStatus: ApiCanonicalStatus;
+}
+
+export interface ApiBookingDTO {
+  id: string;
+  bookingRef: string;
+  customer: ApiCustomerDTO;
+  service: {
+    id: string;
+    title: string;
+    appName?: string;
+  };
+  schedule: {
+    date: string;
+    slot: string;
+  };
+  projectDetails: string;
+  referenceLink?: string;
+  payment: ApiPaymentDTO;
+  bookingStatus: BookingStatus;
+  canonicalStatus: ApiCanonicalStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+

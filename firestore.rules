@@ -1,48 +1,386 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper to check valid document IDs
-    function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 64;
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
     }
 
-    // Inquiries: public can submit; owner/admin can read/manage
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'unknowneditor910@gmail.com'
+          || request.auth.token.email == 'kosanasreeharsha44@gmail.com'
+        );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'service', 'details', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'service', 'deadline', 'details', 'referenceLink', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.email is string && data.email.size() > 0 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data['service'] is string && data['service'].size() > 0 && data['service'].size() <= 64
+        && (!('deadline' in data) || (data.deadline is string && data.deadline.size() <= 32))
+        && data.details is string && data.details.size() > 0 && data.details.size() <= 3000
+        && (!('referenceLink' in data) || (data.referenceLink is string && data.referenceLink.size() <= 1000))
+        && data.status in ['New', 'Contacted', 'Converted', 'Closed']
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidCreativeConcept(data) {
+      return data.keys().hasAll(['id', 'name', 'contact', 'title', 'description', 'consent', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'contact', 'title', 'description', 'category', 'fileUrl', 'consent', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.contact is string && data.contact.size() > 0 && data.contact.size() <= 160
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.description is string && data.description.size() > 0 && data.description.size() <= 4000
+        && (!('category' in data) || (data.category is string && data.category.size() <= 64))
+        && (!('fileUrl' in data) || (data.fileUrl is string && data.fileUrl.size() <= 1000))
+        && data.consent is bool
+        && data.status in ['New', 'Reviewing', 'Accepted', 'Earning', 'Paid', 'Rejected']
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['id', 'projectId', 'clientName', 'rating', 'comment', 'isApproved', 'createdAt'])
+        && data.keys().hasOnly(['id', 'projectId', 'projectTitle', 'clientName', 'rating', 'comment', 'service', 'isApproved', 'createdAt'])
+        && isValidId(data.id)
+        && data.projectId is string && data.projectId.size() > 0 && data.projectId.size() <= 64
+        && (!('projectTitle' in data) || (data.projectTitle is string && data.projectTitle.size() <= 160))
+        && data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 120
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() > 0 && data.comment.size() <= 1500
+        && (!('service' in data) || (data['service'] is string && data['service'].size() <= 64))
+        && data.isApproved is bool
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['id', 'clientName', 'service', 'title', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'clientName', 'clientContact', 'service', 'title', 'description', 'startDate', 'deadline', 'deliveredDate', 'status', 'progressPercent', 'createdAt'])
+        && isValidId(data.id)
+        && data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 120
+        && (!('clientContact' in data) || (data.clientContact is string && data.clientContact.size() <= 160))
+        && data['service'] is string && data['service'].size() > 0 && data['service'].size() <= 64
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && (!('description' in data) || (data.description is string && data.description.size() <= 4000))
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 32))
+        && (!('deadline' in data) || (data.deadline is string && data.deadline.size() <= 32))
+        && (!('deliveredDate' in data) || data.deliveredDate == null || (data.deliveredDate is string && data.deliveredDate.size() <= 32))
+        && data.status in ['Pending', 'In Progress', 'Review', 'Completed']
+        && (!('progressPercent' in data) || (data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100))
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidPortfolio(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'category', 'mediaUrl', 'order', 'isVisible', 'createdAt'])
+        && data.keys().hasOnly([
+          'id',
+          'type',
+          'title',
+          'category',
+          'tagline',
+          'mediaUrl',
+          'thumbnailUrl',
+          'beforeUrl',
+          'afterUrl',
+          'instagramUrl',
+          'mediaSourceType',
+          'aspectRatio',
+          'duration',
+          'order',
+          'isVisible',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.type in ['video', 'poster', 'before_after']
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 140
+        && data.category in ['all', 'videos', 'posters', 'photo_edits']
+        && (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 600))
+        && data.mediaUrl is string && data.mediaUrl.size() > 0 && data.mediaUrl.size() <= 2048
+        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 250000))
+        && (!('beforeUrl' in data) || (data.beforeUrl is string && data.beforeUrl.size() <= 2048))
+        && (!('afterUrl' in data) || (data.afterUrl is string && data.afterUrl.size() <= 2048))
+        && (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 500))
+        && (!('mediaSourceType' in data) || data.mediaSourceType in ['upload', 'youtube', 'vimeo', 'instagram', 'external'])
+        && (!('aspectRatio' in data) || data.aspectRatio in ['16:9', '9:16', '1:1', '4:5'])
+        && (!('duration' in data) || (data.duration is string && data.duration.size() <= 24))
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.isVisible is bool
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id',
+          'bookingRef',
+          'serviceId',
+          'serviceTitle',
+          'clientName',
+          'clientEmail',
+          'preferredDate',
+          'preferredSlot',
+          'projectDetails',
+          'paymentStatus',
+          'bookingStatus',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'bookingRef',
+          'serviceId',
+          'serviceTitle',
+          'appName',
+          'clientName',
+          'clientEmail',
+          'clientPhone',
+          'clientInstagram',
+          'preferredDate',
+          'preferredSlot',
+          'projectDetails',
+          'referenceLink',
+          'totalPriceInr',
+          'advanceAmountInr',
+          'remainingAmountInr',
+          'paymentStatus',
+          'paymentReference',
+          'bookingStatus',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.bookingRef is string && data.bookingRef.size() > 0 && data.bookingRef.size() <= 32
+        && data.serviceId is string && data.serviceId.size() > 0 && data.serviceId.size() <= 64
+        && data.serviceTitle is string && data.serviceTitle.size() > 0 && data.serviceTitle.size() <= 160
+        && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
+        && data.clientName is string && data.clientName.size() > 0 && data.clientName.size() <= 120
+        && data.clientEmail is string && data.clientEmail.size() > 0 && data.clientEmail.size() <= 160
+        && (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 40))
+        && (!('clientInstagram' in data) || (data.clientInstagram is string && data.clientInstagram.size() <= 80))
+        && data.preferredDate is string && data.preferredDate.size() > 0 && data.preferredDate.size() <= 32
+        && data.preferredSlot is string && data.preferredSlot.size() > 0 && data.preferredSlot.size() <= 80
+        && data.projectDetails is string && data.projectDetails.size() > 0 && data.projectDetails.size() <= 3000
+        && (!('referenceLink' in data) || (data.referenceLink is string && data.referenceLink.size() <= 1000))
+        && (!('totalPriceInr' in data) || data.totalPriceInr == null || (data.totalPriceInr is number && data.totalPriceInr >= 0 && data.totalPriceInr <= 10000000))
+        && (!('advanceAmountInr' in data) || data.advanceAmountInr == null || (data.advanceAmountInr is number && data.advanceAmountInr >= 0 && data.advanceAmountInr <= 10000000))
+        && (!('remainingAmountInr' in data) || data.remainingAmountInr == null || (data.remainingAmountInr is number && data.remainingAmountInr >= 0 && data.remainingAmountInr <= 10000000))
+        && data.paymentStatus in ['Pending Verification', 'Advance Verified', 'Paid in Full', 'Not Paid Yet']
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120))
+        && data.bookingStatus in ['Pending Verification', 'Confirmed', 'In Progress', 'Completed', 'Cancelled']
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidStudioConfig(data) {
+      return data.keys().hasAll(['id', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id',
+          'whatsappNumber',
+          'upiId',
+          'paymentQrDataUrl',
+          'paymentInstructions',
+          'availableSlots',
+          'serviceRates',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 24))
+        && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
+        && (!('paymentQrDataUrl' in data) || (data.paymentQrDataUrl is string && data.paymentQrDataUrl.size() <= 250000))
+        && (!('paymentInstructions' in data) || (data.paymentInstructions is string && data.paymentInstructions.size() <= 1000))
+        && (!('availableSlots' in data) || (
+          data.availableSlots is list
+          && data.availableSlots.size() <= 24
+          && (data.availableSlots.size() == 0 || (data.availableSlots[0] is string && data.availableSlots[0].size() <= 80))
+        ))
+        && (!('serviceRates' in data) || (
+          data.serviceRates is list
+          && data.serviceRates.size() <= 30
+          && (data.serviceRates.size() == 0 || data.serviceRates[0] is map)
+        ))
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    // Inquiries: public can submit with status 'New'; owner can read/update/delete
     match /inquiries/{inquiryId} {
       allow create: if isValidId(inquiryId)
-                    && request.resource.data.name is string
-                    && request.resource.data.email is string
-                    && request.resource.data.details is string;
-      allow read, update, delete: if request.auth != null;
+        && isValidInquiry(incoming())
+        && incoming().id == inquiryId
+        && incoming().status == 'New';
+      allow get: if isValidId(inquiryId) && isOwner();
+      allow list: if isOwner();
+      allow update: if isOwner()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'details', 'deadline']);
+      allow delete: if isValidId(inquiryId) && isOwner();
     }
 
-    // Creative Concepts: public can submit; owner can read/manage
+    // Creative Concepts: public can submit with status 'New' and consent true; owner can read/update/delete
     match /creative_concepts/{conceptId} {
       allow create: if isValidId(conceptId)
-                    && request.resource.data.name is string
-                    && request.resource.data.contact is string
-                    && request.resource.data.title is string
-                    && request.resource.data.description is string;
-      allow read, update, delete: if request.auth != null;
+        && isValidCreativeConcept(incoming())
+        && incoming().id == conceptId
+        && incoming().status == 'New'
+        && incoming().consent == true;
+      allow get: if isValidId(conceptId) && isOwner();
+      allow list: if isOwner();
+      allow update: if isOwner()
+        && isValidId(conceptId)
+        && isValidCreativeConcept(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'category', 'fileUrl']);
+      allow delete: if isValidId(conceptId) && isOwner();
     }
 
-    // Customer Reviews:
-    // - Public can read only approved reviews
-    // - Clients can create a review with isApproved == false
-    // - Authenticated owner can manage/approve all reviews
+    // Customer Reviews: public reads approved only; clients create unapproved; owner moderates
     match /reviews/{reviewId} {
-      allow read: if (resource != null && resource.data.isApproved == true) || request.auth != null;
+      allow get: if isValidId(reviewId) && ((resource != null && existing().isApproved == true) || isOwner());
+      allow list: if resource.data.isApproved == true || isOwner();
       allow create: if isValidId(reviewId)
-                    && request.resource.data.rating is number
-                    && request.resource.data.rating >= 1
-                    && request.resource.data.rating <= 5
-                    && request.resource.data.comment is string
-                    && request.resource.data.isApproved == false;
-      allow update, delete: if request.auth != null;
+        && isValidReview(incoming())
+        && incoming().id == reviewId
+        && incoming().isApproved == false;
+      allow update: if isOwner()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isApproved', 'clientName', 'comment', 'service']);
+      allow delete: if isValidId(reviewId) && isOwner();
     }
 
-    // Studio Projects
+    // Studio Projects: owner only
     match /projects/{projectId} {
-      allow read, write: if request.auth != null;
+      allow get: if isValidId(projectId) && isOwner();
+      allow list: if isOwner();
+      allow create: if isOwner() && isValidId(projectId) && isValidProject(incoming()) && incoming().id == projectId;
+      allow update: if isOwner()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientName',
+          'clientContact',
+          'service',
+          'title',
+          'description',
+          'startDate',
+          'deadline',
+          'deliveredDate',
+          'status',
+          'progressPercent'
+        ]);
+      allow delete: if isValidId(projectId) && isOwner();
+    }
+
+    // Portfolio Showcase: public reads visible items only; owner manages CRUD
+    match /portfolio/{portfolioId} {
+      allow get: if isValidId(portfolioId) && ((resource != null && existing().isVisible == true) || isOwner());
+      allow list: if resource.data.isVisible == true || isOwner();
+      allow create: if isOwner()
+        && isValidId(portfolioId)
+        && isValidPortfolio(incoming())
+        && incoming().id == portfolioId;
+      allow update: if isOwner()
+        && isValidId(portfolioId)
+        && isValidPortfolio(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'type',
+          'title',
+          'category',
+          'tagline',
+          'mediaUrl',
+          'thumbnailUrl',
+          'beforeUrl',
+          'afterUrl',
+          'instagramUrl',
+          'mediaSourceType',
+          'aspectRatio',
+          'duration',
+          'order',
+          'isVisible',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(portfolioId) && isOwner();
+    }
+
+    // Client Bookings & 50% Advance Payment Records: public creates pending booking; owner reads & verifies
+    match /bookings/{bookingId} {
+      allow create: if isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == bookingId
+        && incoming().bookingStatus == 'Pending Verification'
+        && incoming().paymentStatus in ['Pending Verification', 'Not Paid Yet'];
+      allow get: if isValidId(bookingId) && isOwner();
+      allow list: if isOwner();
+      allow update: if isOwner()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookingStatus',
+          'paymentStatus',
+          'paymentReference',
+          'totalPriceInr',
+          'advanceAmountInr',
+          'remainingAmountInr',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(bookingId) && isOwner();
+    }
+
+    // Studio Public Configuration (Rates, Slots, WhatsApp, QR/UPI): public gets 'public' doc; owner edits
+    match /studio_config/{configId} {
+      allow get: if isValidId(configId) && (configId == 'public' || isOwner());
+      allow list: if isOwner();
+      allow create: if isOwner()
+        && isValidId(configId)
+        && isValidStudioConfig(incoming())
+        && incoming().id == configId;
+      allow update: if isOwner()
+        && isValidId(configId)
+        && isValidStudioConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'whatsappNumber',
+          'upiId',
+          'paymentQrDataUrl',
+          'paymentInstructions',
+          'availableSlots',
+          'serviceRates',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(configId) && isOwner();
     }
   }
 }

@@ -59,7 +59,7 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({
         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         loading="lazy"
       />
-      <div className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-white/10 text-[10px] font-bold text-[#00E5FF] uppercase tracking-wider z-10 pointer-events-none">
+      <div className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-white/10 text-[10px] font-bold text-[#D6B27C] uppercase tracking-wider z-10 pointer-events-none">
         {afterLabel}
       </div>
 
@@ -82,11 +82,11 @@ export const BeforeAfterSlider: React.FC<BeforeAfterSliderProps> = ({
 
       {/* Divider Line & Handle */}
       <div
-        className="absolute top-0 bottom-0 w-[2px] bg-white pointer-events-none z-20 shadow-[0_0_10px_rgba(0,229,255,0.8)]"
+        className="absolute top-0 bottom-0 w-[2px] bg-white pointer-events-none z-20 shadow-[0_0_10px_rgba(214,178,124,0.8)]"
         style={{ left: `${sliderPosition}%` }}
       >
-        <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-[#07070D] border-2 border-[#00E5FF] shadow-lg flex items-center justify-center pointer-events-auto cursor-grab active:cursor-grabbing">
-          <Sliders className="w-3.5 h-3.5 text-[#00E5FF]" />
+        <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-[#07070D] border-2 border-[#D6B27C] shadow-lg flex items-center justify-center pointer-events-auto cursor-grab active:cursor-grabbing">
+          <Sliders className="w-3.5 h-3.5 text-[#D6B27C]" />
         </div>
       </div>
 

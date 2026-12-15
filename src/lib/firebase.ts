@@ -1,12 +1,49 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getStorage, ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+
+export async function uploadPortfolioFile(
+  file: File,
+  folder: 'videos' | 'thumbnails',
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const sanitized = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storageRef = ref(storage, `portfolio/${folder}/${Date.now()}-${sanitized}`);
+  const uploadTask = uploadBytesResumable(storageRef, file, {
+    contentType: file.type || (folder === 'videos' ? 'video/mp4' : 'image/jpeg'),
+    cacheControl: 'public,max-age=31536000',
+  });
+
+  return new Promise((resolve, reject) => {
+    uploadTask.on(
+      'state_changed',
+      (snapshot) => {
+        if (snapshot.totalBytes > 0 && onProgress) {
+          onProgress(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
+        }
+      },
+      (error) => {
+        reject(error);
+      },
+      async () => {
+        try {
+          const url = await getDownloadURL(uploadTask.snapshot.ref);
+          resolve(url);
+        } catch (err) {
+          reject(err);
+        }
+      }
+    );
+  });
+}
 
 export enum OperationType {
   CREATE = 'create',

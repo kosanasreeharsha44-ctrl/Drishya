@@ -4,22 +4,22 @@ import { Navbar } from './components/common/Navbar.tsx';
 import { Footer } from './components/common/Footer.tsx';
 import { OfflineIndicator } from './components/common/OfflineIndicator.tsx';
 import { Hero } from './components/sections/Hero.tsx';
-import { ServicesSection } from './components/sections/ServicesSection.tsx';
 import { PortfolioSection } from './components/sections/PortfolioSection.tsx';
-import { CustomerReviewsSection } from './components/sections/CustomerReviewsSection.tsx';
-import { DeliveryStatsSection } from './components/sections/DeliveryStatsSection.tsx';
-import { SubmitCreativeConceptSection } from './components/sections/SubmitCreativeConceptSection.tsx';
-import { FAQSection } from './components/sections/FAQSection.tsx';
+import { BookingSection, type BookingPrefill } from './components/sections/BookingSection.tsx';
 import { ContactSection } from './components/sections/ContactSection.tsx';
-import { ReviewModal } from './components/modals/ReviewModal.tsx';
 import { AdminPortal } from './components/admin/AdminPortal.tsx';
+import { VirtualDesktopOverlay } from './components/studio3d/VirtualDesktopOverlay.tsx';
+import { VirtualLaptopOverlay } from './components/studio3d/VirtualLaptopOverlay.tsx';
+import { VirtualPhoneOverlay } from './components/studio3d/VirtualPhoneOverlay.tsx';
+import type { StudioAppDefinition } from './data/studioApps.ts';
 
 function MainApp() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
-  const [quotePrefill, setQuotePrefill] = useState<{
-    service: string;
-    details: string;
-  } | null>(null);
+  const [isDesktopOpen, setIsDesktopOpen] = useState(false);
+  const [isLaptopOpen, setIsLaptopOpen] = useState(false);
+  const [isPhoneOpen, setIsPhoneOpen] = useState(false);
+  const [returnOverviewSignal, setReturnOverviewSignal] = useState(0);
+  const [bookingPrefill, setBookingPrefill] = useState<BookingPrefill | null>(null);
 
   // Check URL parameters or hash for admin entry (e.g. #admin, /admin, ?admin=1)
   useEffect(() => {
@@ -49,71 +49,85 @@ function MainApp() {
     }
   };
 
-  const handleSelectServiceFromCard = (serviceKey: string) => {
-    if (serviceKey === 'idea_submission') {
-      scrollToSection('submit-concept');
-    } else {
-      setQuotePrefill({
-        service: serviceKey,
-        details: `I am interested in details regarding your ${serviceKey.replace('_', ' ')} capabilities.`,
-      });
-      scrollToSection('contact');
-    }
+  const closeDeviceOverlays = () => {
+    setIsDesktopOpen(false);
+    setIsLaptopOpen(false);
+    setIsPhoneOpen(false);
+    setReturnOverviewSignal((s) => s + 1);
   };
 
+  const handleBookFromApp = (app: StudioAppDefinition) => {
+    closeDeviceOverlays();
+    setBookingPrefill({
+      serviceId: app.id,
+      serviceTitle: app.bookingServiceTitle,
+      appName: app.name,
+    });
+    setTimeout(() => scrollToSection('booking'), 80);
+  };
+
+  const overlayActive = isDesktopOpen || isLaptopOpen || isPhoneOpen || isAdminOpen;
+
   return (
-    <div className="min-h-screen bg-[#07070D] text-[#F2F4FF] relative selection:bg-[#00E5FF]/20 selection:text-[#00E5FF]">
-      {/* Offline Status Indicator */}
+    <div className="min-h-screen bg-[#08090D] text-[#F2F4FF] relative selection:bg-[#D6B27C]/25 selection:text-[#F5E0BA]">
       <OfflineIndicator />
 
-      {/* 1. Navbar */}
+      {/* Minimal Restrained Studio Header */}
       <Navbar />
 
-      {/* Main Single-Scroll Experience in exact order:
-          navbar → hero → services → featured work → customer reviews → delivery stats → submit creative concept banner → FAQ → contact → footer
-      */}
       <main>
-        {/* 2. Hero Section */}
+        {/* 1. Primary Interactive 3D Virtual Editing Studio */}
         <Hero
-          onContactClick={() => scrollToSection('contact')}
-          onWorkClick={() => scrollToSection('portfolio')}
+          onOpenDesktop={() => setIsDesktopOpen(true)}
+          onOpenLaptop={() => setIsLaptopOpen(true)}
+          onOpenPhone={() => setIsPhoneOpen(true)}
+          overlayActive={overlayActive}
+          returnOverviewSignal={returnOverviewSignal}
         />
 
-        {/* 3. Services Section */}
-        <ServicesSection onSelectService={handleSelectServiceFromCard} />
+        {/* 2. My Work (Read-Only Gallery with Elegant Empty State) */}
+        <PortfolioSection onBookClick={() => scrollToSection('booking')} />
 
-        {/* 4. Featured Work (Hidden automatically if no real items exist) */}
-        <PortfolioSection />
+        {/* 3. Book Slot & 50% Advance Payment */}
+        <BookingSection prefill={bookingPrefill} />
 
-        {/* 5. Customer Reviews (Hidden automatically if no approved reviews exist) */}
-        <CustomerReviewsSection />
-
-        {/* 6. Delivery Stats (Hidden automatically if no real stats exist) */}
-        <DeliveryStatsSection />
-
-        {/* 7. Submit Creative Concept Banner & Form */}
-        <SubmitCreativeConceptSection />
-
-        {/* 8. FAQ Accordion */}
-        <FAQSection />
-
-        {/* 9. Direct Contact Form */}
-        <ContactSection prefill={quotePrefill} />
+        {/* 4. Contact & Queries */}
+        <ContactSection />
       </main>
 
-      {/* 10. Studio Footer */}
       <Footer onOpenAdmin={() => setIsAdminOpen(true)} />
 
-      {/* Private Client Review Modal (Triggered via ?review=projectId link) */}
-      <ReviewModal />
+      {/* Desktop Monitor Workstation Overlay */}
+      <VirtualDesktopOverlay
+        isOpen={isDesktopOpen}
+        onClose={closeDeviceOverlays}
+        onBookApp={handleBookFromApp}
+      />
 
-      {/* Owner Portal: Customer Reviews Approval & Creative Concepts Inbox */}
-      <AdminPortal isOpen={isAdminOpen} onClose={() => {
-        setIsAdminOpen(false);
-        if (window.location.hash === '#admin') {
-          window.history.replaceState({}, '', window.location.pathname + window.location.search);
-        }
-      }} />
+      {/* Portable Laptop Edit Deck Overlay */}
+      <VirtualLaptopOverlay
+        isOpen={isLaptopOpen}
+        onClose={closeDeviceOverlays}
+        onBookApp={handleBookFromApp}
+      />
+
+      {/* Smartphone Mobile Studio Overlay */}
+      <VirtualPhoneOverlay
+        isOpen={isPhoneOpen}
+        onClose={closeDeviceOverlays}
+        onBookApp={handleBookFromApp}
+      />
+
+      {/* Owner Studio Control (#admin) */}
+      <AdminPortal
+        isOpen={isAdminOpen}
+        onClose={() => {
+          setIsAdminOpen(false);
+          if (window.location.hash === '#admin') {
+            window.history.replaceState({}, '', window.location.pathname + window.location.search);
+          }
+        }}
+      />
     </div>
   );
 }

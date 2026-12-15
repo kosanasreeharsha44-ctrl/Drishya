@@ -15,7 +15,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-white/10 bg-[#07070D]">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-[#00E5FF]/10 text-[#00E5FF]">
+            <div className="p-2 rounded-xl bg-[#D6B27C]/10 text-[#D6B27C]">
               <Lock className="w-5 h-5" />
             </div>
             <div>
@@ -36,17 +36,17 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ isOpen, onClose }) =
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs text-[#9AA0B8] leading-relaxed">
           <section>
             <h4 className="text-sm font-semibold text-white mb-1.5 flex items-center gap-1.5">
-              <Eye className="w-4 h-4 text-[#00E5FF]" />
+              <Eye className="w-4 h-4 text-[#D6B27C]" />
               1. Information We Collect
             </h4>
             <p>
-              When you submit an inquiry or creative idea through our website or PWA, we collect your name, contact email, WhatsApp/Instagram handle, and project brief details. We never sell, lease, or share personal data with external third-party advertisers.
+              When you submit a booking or contact query through our studio site, we collect your name, contact email, WhatsApp/Instagram handle, and project brief details. We never sell, lease, or share personal data with external third-party advertisers.
             </p>
           </section>
 
           <section>
             <h4 className="text-sm font-semibold text-white mb-1.5 flex items-center gap-1.5">
-              <Database className="w-4 h-4 text-[#7B5CFF]" />
+              <Database className="w-4 h-4 text-[#D6B27C]" />
               2. Footage & Creative Asset Storage
             </h4>
             <p>

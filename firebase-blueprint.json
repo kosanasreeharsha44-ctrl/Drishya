@@ -5,16 +5,16 @@
       "description": "Client contact inquiry for video editing or design",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "email": { "type": "string" },
-        "phone": { "type": "string" },
-        "service": { "type": "string" },
-        "deadline": { "type": "string" },
-        "details": { "type": "string" },
-        "referenceLink": { "type": "string" },
-        "status": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "service": { "type": "string", "maxLength": 64 },
+        "deadline": { "type": "string", "maxLength": 32 },
+        "details": { "type": "string", "maxLength": 3000 },
+        "referenceLink": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["New", "Contacted", "Converted", "Closed"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "email", "service", "details", "status", "createdAt"]
     },
@@ -23,16 +23,16 @@
       "description": "Creative concept pitch for revenue-share co-creation",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "contact": { "type": "string" },
-        "title": { "type": "string" },
-        "description": { "type": "string" },
-        "category": { "type": "string" },
-        "fileUrl": { "type": "string" },
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "contact": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "category": { "type": "string", "maxLength": 64 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
         "consent": { "type": "boolean" },
-        "status": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "status": { "type": "string", "enum": ["New", "Reviewing", "Accepted", "Earning", "Paid", "Rejected"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "contact", "title", "description", "consent", "status", "createdAt"]
     },
@@ -41,15 +41,15 @@
       "description": "Client customer review submitted via completed project link",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "projectId": { "type": "string" },
-        "projectTitle": { "type": "string" },
-        "clientName": { "type": "string" },
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 64 },
+        "projectTitle": { "type": "string", "maxLength": 160 },
+        "clientName": { "type": "string", "maxLength": 120 },
         "rating": { "type": "number" },
-        "comment": { "type": "string" },
-        "service": { "type": "string" },
+        "comment": { "type": "string", "maxLength": 1500 },
+        "service": { "type": "string", "maxLength": 64 },
         "isApproved": { "type": "boolean" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "projectId", "clientName", "rating", "comment", "isApproved", "createdAt"]
     },
@@ -58,20 +58,90 @@
       "description": "Production video editing and creative project",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "clientName": { "type": "string" },
-        "clientContact": { "type": "string" },
-        "service": { "type": "string" },
-        "title": { "type": "string" },
-        "description": { "type": "string" },
-        "startDate": { "type": "string" },
-        "deadline": { "type": "string" },
-        "deliveredDate": { "type": "string" },
-        "status": { "type": "string" },
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientContact": { "type": "string", "maxLength": 160 },
+        "service": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "deadline": { "type": "string", "maxLength": 32 },
+        "deliveredDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Review", "Completed"] },
         "progressPercent": { "type": "number" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "clientName", "service", "title", "status", "createdAt"]
+    },
+    "portfolio": {
+      "title": "PortfolioItem",
+      "description": "Real video editing, Reel, poster, or color grading showcase project",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["video", "poster", "before_after"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "enum": ["all", "videos", "posters", "photo_edits"] },
+        "tagline": { "type": "string", "maxLength": 600 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "thumbnailUrl": { "type": "string", "maxLength": 250000 },
+        "beforeUrl": { "type": "string", "maxLength": 2048 },
+        "afterUrl": { "type": "string", "maxLength": 2048 },
+        "instagramUrl": { "type": "string", "maxLength": 500 },
+        "mediaSourceType": { "type": "string", "enum": ["upload", "youtube", "vimeo", "instagram", "external"] },
+        "aspectRatio": { "type": "string", "enum": ["16:9", "9:16", "1:1", "4:5"] },
+        "duration": { "type": "string", "maxLength": 24 },
+        "order": { "type": "number" },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "type", "title", "category", "mediaUrl", "order", "isVisible", "createdAt"]
+    },
+    "booking": {
+      "title": "Booking",
+      "description": "Client creative service booking with 50% advance payment tracking and manual verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingRef": { "type": "string", "maxLength": 32 },
+        "serviceId": { "type": "string", "maxLength": 64 },
+        "serviceTitle": { "type": "string", "maxLength": 160 },
+        "appName": { "type": "string", "maxLength": 80 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientEmail": { "type": "string", "maxLength": 160 },
+        "clientPhone": { "type": "string", "maxLength": 40 },
+        "clientInstagram": { "type": "string", "maxLength": 80 },
+        "preferredDate": { "type": "string", "maxLength": 32 },
+        "preferredSlot": { "type": "string", "maxLength": 80 },
+        "projectDetails": { "type": "string", "maxLength": 3000 },
+        "referenceLink": { "type": "string", "maxLength": 1000 },
+        "totalPriceInr": { "type": "number" },
+        "advanceAmountInr": { "type": "number" },
+        "remainingAmountInr": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Pending Verification", "Advance Verified", "Paid in Full", "Not Paid Yet"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "bookingStatus": { "type": "string", "enum": ["Pending Verification", "Confirmed", "In Progress", "Completed", "Cancelled"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "bookingRef", "serviceId", "serviceTitle", "clientName", "clientEmail", "preferredDate", "preferredSlot", "projectDetails", "paymentStatus", "bookingStatus", "createdAt"]
+    },
+    "studio_config": {
+      "title": "StudioPublicConfig",
+      "description": "Owner-configured public booking rates, available slots, WhatsApp contact, and payment QR/UPI details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "whatsappNumber": { "type": "string", "maxLength": 24 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "paymentQrDataUrl": { "type": "string", "maxLength": 250000 },
+        "paymentInstructions": { "type": "string", "maxLength": 1000 },
+        "availableSlots": { "type": "array" },
+        "serviceRates": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "updatedAt"]
     }
   },
   "firestore": {
@@ -90,6 +160,18 @@
     "/projects/{projectId}": {
       "schema": "project",
       "description": "Studio client projects"
+    },
+    "/portfolio/{portfolioId}": {
+      "schema": "portfolio",
+      "description": "Published and draft portfolio video and visual projects"
+    },
+    "/bookings/{bookingId}": {
+      "schema": "booking",
+      "description": "Client service bookings and manual 50% advance payment verification records"
+    },
+    "/studio_config/{configId}": {
+      "schema": "studio_config",
+      "description": "Owner-configured booking rates, slots, WhatsApp number, and UPI/QR payment details"
     }
   }
 }
